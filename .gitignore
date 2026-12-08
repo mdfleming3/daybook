@@ -1,0 +1,6 @@
+# Never commit journal data or backups.
+*.json.bak
+daybook-backup-*.json
+.DS_Store
+Thumbs.db
+*.log
