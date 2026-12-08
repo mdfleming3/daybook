@@ -21,7 +21,7 @@ Then open <http://localhost:8765/>.
 
 The iPhone can't reach your computer's local server, so this test needs the app hosted on GitHub Pages first.
 
-1. On Wi-Fi, open the Daybook address in **Safari**. Tap **Share**, then **Add to Home Screen**, then **Add**.
+1. On Wi-Fi, open <https://mdfleming3.github.io/daybook/> in **Safari**. Tap **Share**, then **Add to Home Screen**, then **Add**.
 2. Open Daybook **from the new icon**. Wait a few seconds so it can store itself for offline use.
 3. Turn on **Airplane mode**, and make sure Wi-Fi is off too.
 4. Save **3 field notes**. Dictate one of them: tap the mic on the keyboard.
