@@ -84,7 +84,9 @@ function installTriggers() {
 }
 
 function showConnectionInfo() {
-  var url = ScriptApp.getService().getUrl() || '(not deployed yet: Deploy > New deployment > Web app)';
+  // getUrl() can return a link that 404s, so prefer the URL saved in Script Properties.
+  var url = PropertiesService.getScriptProperties().getProperty('WEB_APP_URL') ||
+    ScriptApp.getService().getUrl() || '(not deployed yet: Deploy > New deployment > Web app)';
   var token = PropertiesService.getScriptProperties().getProperty(PROP.TOKEN) || '(run Set up first)';
   var html = HtmlService.createHtmlOutput(
     '<div style="font:14px system-ui;line-height:1.5">' +
