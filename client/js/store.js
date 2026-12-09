@@ -45,15 +45,39 @@ export function today() {
 
 // ------------------------------------------------------------------ pending queue
 
+/**
+ * Queues fields of a record for sync. The conflict base of each field is the
+ * server's value at the moment the field FIRST became unsynced, so a pull that
+ * arrives later can never make a stale edit look current.
+ * `v` changes on every write, so sync can tell an edit made while a push was
+ * in flight from the one it sent.
+ */
 async function markPending(a, table, key, fields) {
   const pk = table + '|' + key;
   const cur = await a.get('pending', pk);
+  const server = await a.get('server', pk);
   const set = new Set(cur ? cur.fields : []);
-  fields.forEach((f) => set.add(f));
-  await a.put('pending', { pk, table, key, fields: [...set], at: isoLocal() });
+  const base = { ...(cur ? cur.base : {}) };
+  fields.forEach((f) => {
+    set.add(f);
+    if (!(f in base)) base[f] = server && server[f] !== undefined ? server[f] : '';
+  });
+  await a.put('pending', {
+    pk, table, key, fields: [...set], base,
+    at: cur ? cur.at : Date.now(), v: uuid(),
+  });
+}
+
+/** Tells the app something was saved locally (updates the counter, schedules a sync). */
+function notifyChanged() {
+  window.dispatchEvent(new Event('daybook:changed'));
 }
 
 export const pendingCount = () => db.count('pending');
+
+// Stores a save may touch, including `server` (read for conflict bases).
+const W_ENTRY = ['entries', 'pending', 'prompts', 'server'];
+const W_NOTE = ['notes', 'pending', 'server'];
 
 // ------------------------------------------------------------------ entries
 
@@ -76,7 +100,7 @@ export function entryWords(e) {
 
 /** Applies `patch` to the day's entry (creating it if needed) and queues it. */
 export async function saveEntry(date, patch) {
-  return db.tx(['entries', 'pending', 'prompts'], 'readwrite', async (a) => {
+  const out = await db.tx(W_ENTRY, 'readwrite', async (a) => {
     const existing = await a.get('entries', date);
     if (!existing && Object.values(patch).every((v) => v === '')) return null; // nothing to create
     const e = existing ? { ...existing } : blankEntry(date);
@@ -102,6 +126,8 @@ export async function saveEntry(date, patch) {
     }
     return e;
   });
+  notifyChanged();
+  return out;
 }
 
 // ------------------------------------------------------------------ field notes
@@ -116,16 +142,17 @@ export async function addNote({ text, entry_date, privacy }) {
     created_at: isoLocal(now), updated_at: isoLocal(now), device: settings.device,
     deleted: false, has_conflict: false,
   };
-  await db.tx(['notes', 'pending'], 'readwrite', async (a) => {
+  await db.tx(W_NOTE, 'readwrite', async (a) => {
     await a.put('notes', n);
     await markPending(a, 'FieldNotes', n.id,
       Object.keys(n).filter((k) => k !== 'id' && k !== 'place_name' && n[k] !== ''));
   });
+  notifyChanged();
   return n;
 }
 
 export async function updateNote(id, patch) {
-  return db.tx(['notes', 'pending'], 'readwrite', async (a) => {
+  const out = await db.tx(W_NOTE, 'readwrite', async (a) => {
     const n = await a.get('notes', id);
     if (!n) return null;
     const changed = Object.keys(patch).filter((k) => n[k] !== patch[k]);
@@ -135,6 +162,8 @@ export async function updateNote(id, patch) {
     await markPending(a, 'FieldNotes', id, [...changed, 'updated_at', 'device']);
     return out;
   });
+  notifyChanged();
+  return out;
 }
 
 export const deleteNote = (id) => updateNote(id, { deleted: true });
@@ -219,7 +248,7 @@ export async function importBackup(json) {
   if (!json || json.format !== 'daybook-backup') throw new Error('This is not a Daybook backup file.');
   const d = json.data || {};
   let taken = 0;
-  await db.tx(['entries', 'notes', 'prompts', 'profile', 'context', 'pending'], 'readwrite', async (a) => {
+  await db.tx(['entries', 'notes', 'prompts', 'profile', 'context', 'pending', 'server'], 'readwrite', async (a) => {
     for (const e of d.entries || []) {
       const cur = await a.get('entries', e.date);
       if (!cur || String(e.updated_at) > String(cur.updated_at)) {
@@ -240,5 +269,52 @@ export async function importBackup(json) {
     for (const p of d.profile || []) if (!(await a.get('profile', p.field))) await a.put('profile', p);
     for (const c of d.context || []) if (!(await a.get('context', c.date))) await a.put('context', c);
   });
+  notifyChanged();
   return taken;
+}
+
+// ------------------------------------------------------------------ profile
+
+export const allProfile = () => db.all('profile');
+
+export async function saveProfile(field, value) {
+  await db.tx(['profile', 'pending', 'server'], 'readwrite', async (a) => {
+    const cur = await a.get('profile', field);
+    if (cur && cur.value === value) return;
+    await a.put('profile', { ...(cur || { field }), value, as_of: isoLocal().slice(0, 10) });
+    await markPending(a, 'Profile', field, ['value', 'as_of']);
+  });
+  notifyChanged();
+}
+
+// ------------------------------------------------------------------ conflicts
+
+const isTrue = (v) => v === true || v === 'TRUE' || v === 'true';
+
+export async function openConflicts() {
+  return (await db.all('conflicts')).filter((c) => !isTrue(c.resolved))
+    .sort((x, y) => String(x.detected_at).localeCompare(String(y.detected_at)));
+}
+
+/**
+ * Settles one conflict: writes the chosen or merged text into the record,
+ * then marks the conflict resolved (queued after the text, so the sheet sees
+ * them in that order). The other version stays in the Conflicts tab.
+ */
+export async function resolveConflict(c, text) {
+  if (c.table === 'Entries') await saveEntry(c.record_key, { [c.field]: text });
+  else if (c.table === 'FieldNotes') await updateNote(c.record_key, { [c.field]: text });
+  else if (c.table === 'Profile') await saveProfile(c.record_key, text);
+  await db.tx(['conflicts', 'pending', 'server', 'entries', 'notes'], 'readwrite', async (a) => {
+    await a.put('conflicts', { ...c, resolved: true });
+    await markPending(a, 'Conflicts', c.id, ['resolved']);
+    const others = (await a.all('conflicts')).filter((x) =>
+      x.id !== c.id && x.table === c.table && x.record_key === c.record_key && !isTrue(x.resolved));
+    const store = c.table === 'Entries' ? 'entries' : c.table === 'FieldNotes' ? 'notes' : null;
+    if (store && !others.length) {
+      const rec = await a.get(store, c.record_key);
+      if (rec) await a.put(store, { ...rec, has_conflict: false }); // the sheet clears its own flag
+    }
+  });
+  notifyChanged();
 }

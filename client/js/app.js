@@ -1,6 +1,7 @@
 // Daybook — screens and navigation.
 
 import * as store from './store.js';
+import * as sync from './sync.js';
 import { APP_VERSION, h, autosize, debounce, longDate, shortDate, clock, addDays, isoLocal } from './util.js';
 
 const $view = () => document.getElementById('view');
@@ -18,11 +19,42 @@ async function boot() {
   await store.loadSettings();
   requestPersistence();
   window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAll();
+    else syncSoon(0); // back in the foreground
+  });
   window.addEventListener('pagehide', flushAll);
-  window.addEventListener('online', refreshStatus);
+  window.addEventListener('online', () => { refreshStatus(); syncSoon(0); });
   window.addEventListener('offline', refreshStatus);
+  window.addEventListener('daybook:changed', () => { refreshStatus(); syncSoon(3000); });
+  window.addEventListener('daybook:synced', onSynced);
+  sync.onStatus(refreshStatus);
+  document.getElementById('status').addEventListener('click', () => {
+    if (!sync.configured()) go('#/settings'); else sync.syncNow();
+  });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  await route();
+  syncSoon(0);
+  // While open: every 20 s if something is waiting, otherwise every 2 minutes to pick up other devices' changes.
+  setInterval(async () => {
+    if (document.visibilityState !== 'visible' || !navigator.onLine || !sync.configured()) return;
+    const last = Date.parse(sync.status().lastSync || 0) || 0;
+    if ((await store.pendingCount()) > 0 || Date.now() - last > 120000) sync.syncNow();
+  }, 20000);
+}
+
+let syncTimer;
+function syncSoon(ms) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { if (navigator.onLine && sync.configured()) sync.syncNow(); }, ms);
+}
+
+/** Shows what another device changed, without disturbing anything being typed. */
+function onSynced() {
+  refreshStatus();
+  const screen = document.body.dataset.screen;
+  const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
+  if (typing || screen === 'close' || screen === 'min' || screen === 'note' || screen === 'settings') return;
   route();
 }
 
@@ -42,10 +74,18 @@ export async function refreshStatus() {
   const n = await store.pendingCount();
   const el = document.getElementById('status');
   if (!el) return;
+  const st = sync.status();
   const offline = !navigator.onLine;
-  el.textContent = (n ? `${n} unsynced` : 'All synced') + (offline ? ' · offline' : '');
-  el.className = 'pill' + (n ? ' warn' : '');
-  el.title = n ? 'Changes saved on this device, waiting to reach your sheet.' : 'Everything on this device is in your sheet.';
+  let text, cls = '';
+  if (st.syncing) text = 'Syncing…';
+  else if (!sync.configured()) { text = n ? `${n} unsynced` : 'Not connected'; cls = n ? 'warn' : ''; }
+  else if (n) { text = `${n} unsynced`; cls = 'warn'; }
+  else text = 'All synced';
+  if (offline) text += ' · offline';
+  else if (st.lastError && !st.syncing && sync.configured()) { text += ' · ⚠'; cls = 'warn'; }
+  el.textContent = text;
+  el.className = 'pill' + (cls ? ' ' + cls : '');
+  el.title = st.lastError || (n ? 'Saved on this device, waiting to reach your sheet. Tap to sync now.' : 'Everything on this device is in your sheet. Tap to sync now.');
 }
 
 function toast(msg) {
@@ -78,6 +118,7 @@ async function route() {
     else if (name === 'days') await renderDays(view);
     else if (name === 'day') await renderDay(view, a);
     else if (name === 'settings') await renderSettings(view);
+    else if (name === 'merge') await renderMerge(view);
     else await renderHome(view);
   } catch (err) {
     add(view, h('p', { class: 'error' }, 'Something went wrong: ' + (err && err.message || err)));
@@ -133,7 +174,11 @@ function pinButton(initialOn, statusEl) {
 
 async function renderHome(view) {
   const date = store.today();
-  const [entry, notes] = await Promise.all([store.getEntry(date), store.notesFor(date)]);
+  const [entry, notes, conflicts] = await Promise.all([store.getEntry(date), store.notesFor(date), store.openConflicts()]);
+  if (conflicts.length) {
+    add(view, h('a', { class: 'banner', href: '#/merge' },
+      `${conflicts.length} piece${conflicts.length === 1 ? '' : 's'} of text ${conflicts.length === 1 ? 'was' : 'were'} changed on two devices. Both versions are kept. Tap to merge.`));
+  }
 
   const status = h('span', { class: 'muted small' });
   const ta = autosize(h('textarea', { class: 'note-input', rows: 3, placeholder: 'Field note… (tap the mic on the keyboard to dictate)', 'aria-label': 'Field note' }));
@@ -378,6 +423,14 @@ async function contextBlock(date) {
   const ctx = await store.getContext(date);
   const notes = await store.notesFor(date);
   const wrap = h('div', {});
+  if (sync.configured()) {
+    const fetchBtn = h('button', { type: 'button', class: 'chip', onclick: async () => {
+      if (!navigator.onLine) { toast('Offline. Context will attach on sync.'); return; }
+      fetchBtn.disabled = true; fetchBtn.textContent = 'Fetching…';
+      try { await sync.pullContextNow(date); route(); } catch (err) { toast(err.message); fetchBtn.disabled = false; fetchBtn.textContent = 'Fetch context now'; }
+    } }, 'Fetch context now');
+    wrap.append(h('div', { class: 'row' }, fetchBtn));
+  }
   if (!ctx || !ctx.rows || !ctx.rows.length) {
     wrap.append(h('p', { class: 'card muted' }, 'Context will attach on sync.'));
   } else {
@@ -528,6 +581,46 @@ async function renderDay(view, date) {
 
 // ------------------------------------------------------------------ settings
 
+// ------------------------------------------------------------------ merge
+
+async function renderMerge(view) {
+  const list = await store.openConflicts();
+  add(view, h('h1', {}, 'Merge'));
+  if (!list.length) {
+    add(view, h('p', { class: 'muted' }, 'Nothing to merge. Every version is settled.'));
+    return;
+  }
+  add(view, h('p', { class: 'muted small' },
+    'The same text was changed on two devices before they synced. Nothing was lost: both versions are below. ' +
+    'Keep one, or edit the combined text, then save. The version you don’t keep stays on record in the sheet’s Conflicts tab.'));
+
+  const c = list[0];
+  const label = c.table === 'Entries'
+    ? `${shortDate(c.record_key)} · ${(STEPS.find((s) => s.field === c.field) || { title: c.field }).title}`
+    : c.table === 'FieldNotes' ? 'Field note' : `Profile · ${c.record_key}`;
+  const merged = autosize(h('textarea', { rows: 8, value: `${c.version_a}\n\n${c.version_b}` }));
+  const resolve = async (text) => {
+    await store.resolveConflict(c, text);
+    toast('Merged');
+    route();
+  };
+  add(view,
+    list.length > 1 ? h('p', { class: 'small' }, `1 of ${list.length}`) : null,
+    h('h2', {}, label),
+    h('section', { class: 'card' },
+      h('p', { class: 'muted small' }, `In the sheet (from ${c.device_a || 'another device'})`),
+      h('p', { class: 'prose' }, c.version_a),
+      h('button', { type: 'button', onclick: () => resolve(c.version_a) }, 'Keep this version')),
+    h('section', { class: 'card' },
+      h('p', { class: 'muted small' }, `From ${c.device_b || 'another device'}`),
+      h('p', { class: 'prose' }, c.version_b),
+      h('button', { type: 'button', onclick: () => resolve(c.version_b) }, 'Keep this version')),
+    h('label', { class: 'field' }, 'Or combine them', merged),
+    h('button', { class: 'primary wide', type: 'button', onclick: () => resolve(merged.value) }, 'Save combined text'));
+}
+
+// ------------------------------------------------------------------ settings
+
 async function renderSettings(view) {
   const s = store.getSettings();
   const url = h('input', { type: 'url', value: s.syncUrl, placeholder: 'https://script.google.com/macros/s/…/exec', autocomplete: 'off' });
@@ -536,11 +629,31 @@ async function renderSettings(view) {
   const startHour = h('select', {}, ...[0, 1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n, selected: Number(s.dayStartHour) === n }, `${n}:00`)));
   const pins = h('input', { type: 'checkbox', checked: !!s.pinsDefault });
 
+  const saveAll = () => store.saveSettings({ syncUrl: url.value.trim(), token: token.value.trim(),
+    device: device.value.trim() || 'device', dayStartHour: Number(startHour.value), pinsDefault: pins.checked });
   const save = h('button', { class: 'primary', type: 'button', onclick: async () => {
-    await store.saveSettings({ syncUrl: url.value.trim(), token: token.value.trim(), device: device.value.trim() || 'device',
-      dayStartHour: Number(startHour.value), pinsDefault: pins.checked });
+    await saveAll();
     toast('Settings saved');
+    syncSoon(0);
   } }, 'Save settings');
+
+  const syncLine = h('p', { class: 'small' });
+  const showSync = () => {
+    const st = sync.status();
+    syncLine.replaceChildren(...[
+      st.syncing ? 'Syncing now…' : st.lastSync ? `Last synced ${new Date(st.lastSync).toLocaleString()}` : 'Not synced yet on this device.',
+      st.lastError ? h('span', { class: 'error block' }, st.lastError) : null].filter(Boolean));
+  };
+  showSync();
+  const unsub = sync.onStatus(showSync);
+  cleanup = async () => unsub();
+  const testBtn = h('button', { type: 'button', onclick: async () => {
+    await saveAll();
+    if (!url.value.trim() || !token.value.trim()) { toast('Enter both the URL and the token.'); return; }
+    if (!navigator.onLine) { toast('This device is offline.'); return; }
+    try { await sync.ping(); toast('Connected to your sheet ✓'); syncSoon(0); } catch (err) { alert(err.message); }
+  } }, 'Test connection');
+  const syncBtn = h('button', { type: 'button', onclick: async () => { await saveAll(); await sync.syncNow(); } }, 'Sync now');
 
   let persisted = 'unknown';
   try { persisted = navigator.storage && navigator.storage.persisted ? ((await navigator.storage.persisted()) ? 'yes' : 'not yet') : 'not supported'; } catch { /* ignore */ }
@@ -566,7 +679,9 @@ async function renderSettings(view) {
       h('p', { class: 'muted small' }, 'In your Daybook sheet, choose Daybook > Show app connection, then copy both values here.'),
       h('label', { class: 'field' }, 'Sync URL', url),
       h('label', { class: 'field' }, 'Token', token),
-      h('label', { class: 'field' }, 'This device’s name', device)),
+      h('label', { class: 'field' }, 'This device’s name', device),
+      syncLine,
+      h('div', { class: 'row gap' }, testBtn, syncBtn)),
     h('section', { class: 'card' },
       h('h2', {}, 'Writing'),
       h('label', { class: 'field' }, 'A new journal day starts at', startHour),
