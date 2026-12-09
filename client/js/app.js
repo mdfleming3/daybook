@@ -120,6 +120,7 @@ async function route() {
     else if (name === 'day') await renderDay(view, a);
     else if (name === 'settings') await renderSettings(view);
     else if (name === 'merge') await renderMerge(view);
+    else if (name === 'connect') { await store.saveSettings({ syncUrl: decodeURIComponent(parts.slice(1).join('/')) }); toast('Sync URL filled in. Now paste the token.'); go('#/settings'); return; }
     else await renderHome(view);
   } catch (err) {
     add(view, h('p', { class: 'error' }, 'Something went wrong: ' + (err && err.message || err)));

@@ -1,7 +1,7 @@
 // Daybook service worker: keeps the app itself available with no internet.
 // Journal data lives in IndexedDB, not here. Bump VERSION whenever any file below changes.
 
-const VERSION = 'daybook-v0.5.0';
+const VERSION = 'daybook-v0.5.1';
 const SHELL = [
   './',
   './index.html',
