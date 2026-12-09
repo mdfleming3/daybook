@@ -17,6 +17,7 @@ function add(parent, ...kids) {
 
 async function boot() {
   await store.loadSettings();
+  await store.purgeRetired().catch(() => {});
   requestPersistence();
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
@@ -131,45 +132,6 @@ function setTab(name) {
   document.querySelectorAll('nav.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === map[name]));
 }
 
-// ------------------------------------------------------------------ location pin
-
-/** Starts a GPS fix. Works without internet, though a first fix may take a minute. */
-function startPin(onStatus) {
-  const state = { pos: null, done: false, listeners: [] };
-  if (!navigator.geolocation) { onStatus('📍 not available'); state.done = true; return state; }
-  onStatus('📍 locating…');
-  navigator.geolocation.getCurrentPosition((p) => {
-    state.pos = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), accuracy_m: Math.round(p.coords.accuracy) };
-    state.done = true;
-    onStatus(`📍 ±${state.pos.accuracy_m} m`);
-    state.listeners.forEach((f) => f(state.pos));
-  }, (err) => {
-    state.done = true;
-    onStatus(err.code === 1 ? '📍 permission denied' : '📍 no fix');
-  }, { enableHighAccuracy: true, timeout: 90000, maximumAge: 60000 });
-  return state;
-}
-
-/** Attaches a pin to a saved note now, or when the fix arrives. */
-function attachPin(pin, noteId) {
-  if (!pin) return;
-  if (pin.pos) store.updateNote(noteId, pin.pos).then(refreshStatus);
-  else if (!pin.done) pin.listeners.push((pos) => store.updateNote(noteId, pos).then(refreshStatus));
-}
-
-function pinButton(initialOn, statusEl) {
-  let pin = null;
-  const btn = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false' }, '📍 here');
-  const set = (on) => {
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    if (on) pin = startPin((s) => { statusEl.textContent = s; });
-    else { pin = null; statusEl.textContent = ''; }
-  };
-  btn.addEventListener('click', () => set(btn.getAttribute('aria-pressed') !== 'true'));
-  if (initialOn) set(true);
-  return { btn, get pin() { return pin; }, reset: () => set(!!initialOn) };
-}
-
 // ------------------------------------------------------------------ home
 
 async function renderHome(view) {
@@ -181,18 +143,15 @@ async function renderHome(view) {
   }
 
   const status = h('span', { class: 'muted small' });
-  const ta = autosize(h('textarea', { class: 'note-input', rows: 3, placeholder: 'Field note… (tap the mic on the keyboard to dictate)', 'aria-label': 'Field note' }));
-  const pinCtl = pinButton(!!store.getSettings().pinsDefault, status);
-  const save = h('button', { class: 'primary', type: 'button', disabled: true }, 'Save note');
+  const ta = autosize(h('textarea', { class: 'note-input', rows: 3, placeholder: 'Write a note…', 'aria-label': 'Field note' }));
+  const save = h('button', { class: 'send', type: 'button', disabled: true, 'aria-label': 'Save note', title: 'Save note' }, '↑');
   ta.addEventListener('input', () => { save.disabled = !ta.value.trim(); });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save.click(); });
   save.addEventListener('click', async () => {
     const text = ta.value.trim();
     if (!text) return;
-    const pin = pinCtl.pin;
     // Clear the box before saving so anything typed meanwhile is kept for the next note.
     ta.value = ''; ta.dispatchEvent(new Event('input'));
-    pinCtl.reset();
     let n;
     try {
       n = await store.addNote({ text });
@@ -201,7 +160,6 @@ async function renderHome(view) {
       alert('Could not save the note: ' + err.message);
       return;
     }
-    attachPin(pin, n.id);
     toast('Note saved');
     const fresh = await store.notesFor(date);
     renderNotesList(list, fresh);
@@ -226,7 +184,7 @@ async function renderHome(view) {
 
   add(view, 
     h('h1', {}, longDate(date)),
-    h('section', { class: 'card' }, ta, h('div', { class: 'row' }, pinCtl.btn, status, h('span', { class: 'grow' }), save)),
+    h('section', { class: 'card composer' }, ta, h('div', { class: 'row' }, status, h('span', { class: 'grow' }), save)),
     h('section', { class: 'card' },
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', {}, 'Close the day'), h('p', { class: 'muted small' }, closeText))),
       h('div', { class: 'row gap' },
@@ -241,8 +199,7 @@ function renderNotesList(ul, notes) {
   ul.replaceChildren(...(notes.length ? notes.map((n) =>
     h('li', {}, h('a', { href: `#/note/${n.id}` },
       h('span', { class: 'time' }, clock(n.timestamp)),
-      h('span', { class: 'text' }, n.text),
-      n.lat !== '' ? h('span', { class: 'muted small' }, '📍 ' + (n.place_name || 'pinned')) : null)))
+      h('span', { class: 'text' }, n.text))))
     : [h('li', { class: 'muted empty' }, 'Nothing yet. Notes you take during the day are added to the entry automatically.')]));
 }
 
@@ -262,9 +219,8 @@ async function renderNote(view, id, presetDate) {
 
   const ta = autosize(h('textarea', { rows: 5, value: n ? n.text : '', placeholder: 'Field note…' }));
   const dateIn = h('input', { type: 'date', value: entryDate });
-  const privacy = privacySelect(n ? n.privacy : 'family');
-  const status = h('span', { class: 'muted small' }, n && n.lat !== '' ? `📍 ${n.place_name || `${n.lat}, ${n.lng}`}` : '');
-  const pinCtl = pinButton(false, status);
+  const privacy = privacySelect(n ? n.privacy : 'public');
+  const status = null;
 
   const save = h('button', { class: 'primary', type: 'button' }, 'Save');
   save.addEventListener('click', async () => {
@@ -277,7 +233,6 @@ async function renderNote(view, id, presetDate) {
     } else {
       await store.updateNote(id, { text, entry_date: dateIn.value, privacy: privacy.value });
     }
-    attachPin(pinCtl.pin, noteId);
     toast('Saved');
     history.back();
   });
@@ -291,8 +246,7 @@ async function renderNote(view, id, presetDate) {
   add(view, 
     h('h1', {}, isNew ? 'New field note' : 'Field note'),
     n ? h('p', { class: 'muted small' }, `Taken ${new Date(n.timestamp).toLocaleString()}`) : null,
-    h('section', { class: 'card' }, ta,
-      h('div', { class: 'row' }, pinCtl.btn, status)),
+    h('section', { class: 'card' }, ta),
     h('label', { class: 'field' }, 'Belongs to day', dateIn),
     h('label', { class: 'field' }, 'Privacy', privacy),
     h('div', { class: 'row gap' }, del, h('span', { class: 'grow' }),
@@ -301,7 +255,7 @@ async function renderNote(view, id, presetDate) {
 
 function privacySelect(value) {
   return h('select', {},
-    ...[['family', 'Family'], ['public', 'Public (historians)'], ['sealed', 'Sealed']].map(([v, label]) =>
+    ...[['public', 'Historians (public)'], ['family', 'Family only']].map(([v, label]) =>
       h('option', { value: v, selected: v === value }, label)));
 }
 
@@ -314,14 +268,12 @@ const NUDGES = [
 ];
 
 const STEPS = [
-  { kind: 'context', letter: 'A', title: 'Context' },
-  { kind: 'text', field: 'day', letter: 'B', title: 'The day', hint: '3–6 sentences on what happened, in order. This is the only required part.', placeholder: 'Where did the day start? What happened next?' },
-  { kind: 'text', field: 'material', letter: 'C', title: 'Material life', hint: 'What you ate, bought and paid (actual prices), wore, used, and how you got around.', placeholder: 'Breakfast… Bought… for $… Drove / walked / took…' },
-  { kind: 'text', field: 'senses', letter: 'D', title: 'Senses and surroundings', hint: 'One vivid concrete detail: a sound, smell, scene, or the light.', placeholder: 'One thing you noticed…' },
-  { kind: 'text', field: 'people', letter: 'E', title: 'People and talk', hint: 'Who you were with. Phrases said word for word, slang, jokes. What people around you were worried about or excited by.', placeholder: 'Who, and what they actually said…' },
-  { kind: 'text', field: 'inner', letter: 'F', title: 'Inner life', hint: 'What you felt, thought or decided, and why. One opinion or belief you hold today.', placeholder: 'I felt… I decided… I believe…' },
-  { kind: 'prompt', field: 'prompt_answer', letter: 'G', title: 'Deep question' },
-  { kind: 'review', letter: '✓', title: 'File it' },
+  { kind: 'context', title: 'Context' },
+  { kind: 'text', field: 'day', title: 'The day', hint: '3–6 sentences on what happened, in order. This is the only required part.', placeholder: 'Where did the day start? What happened next?' },
+  { kind: 'text', field: 'senses', title: 'Senses and surroundings', hint: 'One vivid concrete detail: a sound, smell, scene, or the light.', placeholder: 'One thing you noticed…' },
+  { kind: 'text', field: 'people', title: 'People and talk', hint: 'Who you were with. Phrases said word for word, slang, jokes. What people around you were worried about or excited by.', placeholder: 'Who, and what they actually said…' },
+  { kind: 'text', field: 'inner', title: 'Inner life', hint: 'What you felt, thought or decided, and why. One opinion or belief you hold today.', placeholder: 'I felt… I decided… I believe…' },
+  { kind: 'review', title: 'File it' },
 ];
 
 function timerEl(date) {
@@ -357,45 +309,24 @@ async function renderClose(view, date, stepIndex) {
     timer.el);
 
   const dots = h('div', { class: 'dots' }, ...STEPS.map((s, i) =>
-    h('a', { href: `#/close/${date}/${i}`, class: 'dot' + (i === stepIndex ? ' on' : ''), title: s.title }, s.letter)));
+    h('a', { href: `#/close/${date}/${i}`, class: 'dot' + (i === stepIndex ? ' on' : ''), title: s.title }, String(i + 1))));
 
   const body = h('div', { class: 'flow-body' });
   let pendingText = null; // { field, ta }
 
   if (step.kind === 'context') {
-    body.append(h('h1', {}, 'A · Context'), h('p', { class: 'muted' }, 'Filled in automatically from your tasks, calendar, sent mail and pins.'));
+    body.append(h('h1', {}, 'A · Context'), h('p', { class: 'muted' }, 'Filled in automatically from your tasks, calendar and sent mail.'));
     body.append(await contextBlock(date));
   } else if (step.kind === 'text') {
     const ta = autosize(h('textarea', { rows: 6, value: entry ? entry[step.field] : '', placeholder: step.placeholder }));
     ta.addEventListener('input', () => { saved.textContent = ''; saveField(step.field, ta.value); });
     pendingText = { field: step.field, ta };
     body.append(
-      h('h1', {}, `${step.letter} · ${step.title}`),
+      h('h1', {}, step.title),
       h('p', { class: 'hint-line' }, step.hint),
       ta,
       h('p', { class: 'nudge' }, NUDGES[stepIndex % NUDGES.length]));
     if (step.field === 'day') body.append(await notesDetails(date));
-  } else if (step.kind === 'prompt') {
-    entry = await ensurePrompt(date, entry);
-    const ta = autosize(h('textarea', { rows: 8, value: entry.prompt_answer || '', placeholder: 'Take your time. Write it for a stranger in 2126.' }));
-    ta.addEventListener('input', () => { saved.textContent = ''; saveField('prompt_answer', ta.value); });
-    pendingText = { field: 'prompt_answer', ta };
-    const another = h('button', { type: 'button', class: 'chip', onclick: async () => {
-      if (ta.value.trim()) { toast('Clear your answer first to switch questions.'); return; }
-      const key = 'skipped-' + date;
-      const skipped = JSON.parse(sessionStorage.getItem(key) || '[]');
-      skipped.push(entry.prompt_id);
-      sessionStorage.setItem(key, JSON.stringify(skipped));
-      const p = await store.choosePrompt(date, skipped);
-      await store.saveEntry(date, { prompt_id: p.id, prompt_text: p.text });
-      route();
-    } }, 'Another question');
-    body.append(
-      h('h1', {}, 'G · Deep question'),
-      h('blockquote', { class: 'prompt' }, entry.prompt_text),
-      ta,
-      h('div', { class: 'row' }, another, h('span', { class: 'grow' }),
-        h('a', { href: `#/close/${date}/${stepIndex + 1}`, class: 'muted small' }, 'Skip tonight')));
   } else {
     body.append(...(await reviewBlock(date, entry)));
   }
@@ -413,11 +344,6 @@ async function renderClose(view, date, stepIndex) {
   cleanup = async () => { timer.stop(); await flush(); }; // saveEntry ignores unchanged text
 }
 
-async function ensurePrompt(date, entry) {
-  if (entry && entry.prompt_id) return entry;
-  const p = await store.choosePrompt(date);
-  return store.saveEntry(date, { prompt_id: p.id, prompt_text: p.text });
-}
 
 async function contextBlock(date) {
   const ctx = await store.getContext(date);
@@ -434,8 +360,8 @@ async function contextBlock(date) {
   if (!ctx || !ctx.rows || !ctx.rows.length) {
     wrap.append(h('p', { class: 'card muted' }, 'Context will attach on sync.'));
   } else {
-    const labels = { tasks: 'Tasks done', calendar: 'Calendar', gmail: 'Mail sent', granola: 'Meetings', location: 'Places' };
-    for (const src of ['calendar', 'tasks', 'gmail', 'granola', 'location']) {
+    const labels = { tasks: 'Tasks done', calendar: 'Calendar', gmail: 'Mail sent', granola: 'Meetings' };
+    for (const src of ['calendar', 'tasks', 'gmail', 'granola']) {
       const rows = ctx.rows.filter((r) => r.source === src);
       if (!rows.length) continue;
       wrap.append(h('h2', { class: 'section-head' }, labels[src]),
@@ -444,7 +370,7 @@ async function contextBlock(date) {
           h('span', {}, h('strong', {}, r.title), r.detail ? h('span', { class: 'muted small block' }, r.detail) : null)))));
     }
   }
-  wrap.append(h('p', { class: 'muted small' }, `${notes.length} field note${notes.length === 1 ? '' : 's'} will be added to this day (section H).`));
+  wrap.append(h('p', { class: 'muted small' }, `${notes.length} field note${notes.length === 1 ? '' : 's'} will be added to this day.`));
   return wrap;
 }
 
@@ -461,27 +387,19 @@ async function reviewBlock(date, entry) {
   const out = [h('h1', {}, 'File this day')];
   const rows = STEPS.filter((s) => s.field).map((s) => {
     const words = (entry[s.field] || '').trim() ? entry[s.field].trim().split(/\s+/).length : 0;
-    return h('li', {}, h('span', { class: words ? 'ok' : 'muted' }, words ? '✓' : '·'), ` ${s.letter} ${s.title}`,
+    return h('li', {}, h('span', { class: words ? 'ok' : 'muted' }, words ? '✓' : '·'), ` ${s.title}`,
       h('span', { class: 'muted small' }, words ? ` ${words} words` : ''));
   });
   out.push(h('ul', { class: 'review' }, ...rows));
 
-  const privacy = privacySelect(entry.privacy || 'family');
-  const seal = h('input', { type: 'date', value: entry.seal_until || '', min: addDays(date, 1) });
-  const sealRow = h('label', { class: 'field' }, 'Sealed until', seal);
-  const syncSeal = () => { sealRow.hidden = privacy.value !== 'sealed'; };
-  privacy.addEventListener('change', syncSeal);
-  syncSeal();
-  const mentions = h('input', { type: 'checkbox', checked: entry.mentions_living_others === true || entry.mentions_living_others === 'TRUE' });
+  const privacy = privacySelect(entry.privacy || 'public');
 
   const file = h('button', { class: 'primary wide', type: 'button' }, 'File this day');
   file.addEventListener('click', async () => {
     const e = await store.getEntry(date);
-    if (!e || !String(e.day || '').trim()) { toast('Write “The day” (B) first. It’s the only required part.'); go(`#/close/${date}/1`); return; }
-    if (privacy.value === 'sealed' && !seal.value) { toast('Choose a date to unseal it.'); seal.focus(); return; }
+    if (!e || !String(e.day || '').trim()) { toast('Write “The day” first. It’s the only required part.'); go(`#/close/${date}/1`); return; }
     await store.saveEntry(date, {
-      privacy: privacy.value, seal_until: privacy.value === 'sealed' ? seal.value : '',
-      mentions_living_others: mentions.checked, entry_type: 'full',
+      privacy: privacy.value, entry_type: 'full',
     });
     sessionStorage.removeItem('timer-' + date);
     toast('Filed. It will reach your sheet at the next sync.');
@@ -490,8 +408,6 @@ async function reviewBlock(date, entry) {
 
   out.push(
     h('label', { class: 'field' }, 'Who may read this day', privacy),
-    sealRow,
-    h('label', { class: 'check' }, mentions, ' Mentions other living people (redact them if this is ever made public)'),
     await notesDetails(date),
     file);
   return out;
@@ -506,7 +422,7 @@ async function renderMin(view, date) {
   const save = h('button', { class: 'primary wide', type: 'button' }, 'Save short entry');
   save.addEventListener('click', async () => {
     if (!day.value.trim()) { day.focus(); toast('Write a few sentences about the day.'); return; }
-    const hasMore = entry && ['material', 'people', 'inner', 'prompt_answer'].some((f) => String(entry[f] || '').trim());
+    const hasMore = entry && ['people', 'inner'].some((f) => String(entry[f] || '').trim());
     await store.saveEntry(date, { day: day.value, senses: detail.value, entry_type: hasMore ? entry.entry_type : 'short' });
     localStorage.removeItem('draft-min-' + date);
     toast('Saved. Short days count too.');
@@ -522,7 +438,7 @@ async function renderMin(view, date) {
   add(view, 
     h('div', { class: 'flow-top' }, h('a', { href: '#/', class: 'muted small' }, '✕ Close'), h('span', { class: 'small' }, shortDate(date)), h('span')),
     h('h1', {}, '3-minute entry'),
-    h('label', { class: 'field' }, 'B · The day', day),
+    h('label', { class: 'field' }, 'The day', day),
     h('label', { class: 'field' }, 'One detail', detail),
     save,
     h('p', { class: 'muted small' }, 'You can finish the rest of this day later from Days.'));
@@ -561,22 +477,21 @@ async function renderDay(view, date) {
       h('a', { class: 'button grow', href: `#/min/${date}` }, '3-minute entry')));
 
   if (e) {
-    const meta = [e.entry_type === 'short' ? 'Short entry' : 'Full entry', `${store.entryWords(e)} words`, `privacy: ${e.privacy}${e.privacy === 'sealed' && e.seal_until ? ' until ' + e.seal_until : ''}`];
+    const meta = [e.entry_type === 'short' ? 'Short entry' : 'Full entry', `${store.entryWords(e)} words`, e.privacy === 'family' ? 'Family only' : 'Historians'];
     add(view, h('p', { class: 'muted small' }, meta.join(' · ')));
     for (const s of STEPS.filter((x) => x.field)) {
       if (!String(e[s.field] || '').trim()) continue;
-      add(view, h('h2', { class: 'section-head' }, `${s.letter} · ${s.title}`),
-        s.field === 'prompt_answer' ? h('p', { class: 'muted' }, e.prompt_text) : null,
+      add(view, h('h2', { class: 'section-head' }, s.title),
         h('p', { class: 'prose' }, e[s.field]));
     }
   } else {
     add(view, h('p', { class: 'muted' }, 'No entry for this day yet.'));
   }
-  add(view, h('h2', { class: 'section-head' }, 'H · Field notes'));
+  add(view, h('h2', { class: 'section-head' }, 'Field notes'));
   const ul = h('ul', { class: 'notes' });
   renderNotesList(ul, notes);
   add(view, ul, h('a', { class: 'button', href: `#/note/new/${date}` }, '+ Add a note to this day'));
-  add(view, h('h2', { class: 'section-head' }, 'A · Context'), await contextBlock(date));
+  add(view, h('h2', { class: 'section-head' }, 'Context'), await contextBlock(date));
 }
 
 // ------------------------------------------------------------------ settings
@@ -627,10 +542,9 @@ async function renderSettings(view) {
   const token = h('input', { type: 'password', value: s.token, autocomplete: 'off', spellcheck: 'false' });
   const device = h('input', { type: 'text', value: s.device });
   const startHour = h('select', {}, ...[0, 1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n, selected: Number(s.dayStartHour) === n }, `${n}:00`)));
-  const pins = h('input', { type: 'checkbox', checked: !!s.pinsDefault });
 
   const saveAll = () => store.saveSettings({ syncUrl: url.value.trim(), token: token.value.trim(),
-    device: device.value.trim() || 'device', dayStartHour: Number(startHour.value), pinsDefault: pins.checked });
+    device: device.value.trim() || 'device', dayStartHour: Number(startHour.value) });
   const save = h('button', { class: 'primary', type: 'button', onclick: async () => {
     await saveAll();
     toast('Settings saved');
@@ -684,8 +598,7 @@ async function renderSettings(view) {
       h('div', { class: 'row gap' }, testBtn, syncBtn)),
     h('section', { class: 'card' },
       h('h2', {}, 'Writing'),
-      h('label', { class: 'field' }, 'A new journal day starts at', startHour),
-      h('label', { class: 'check' }, pins, ' Pin location on new notes by default')),
+      h('label', { class: 'field' }, 'A new journal day starts at', startHour)),
     save,
     h('section', { class: 'card' },
       h('h2', {}, 'This device'),

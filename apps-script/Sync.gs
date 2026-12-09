@@ -12,7 +12,7 @@
  * The reply:
  *
  *   { ok: true, applied: [ {table, key, rev, conflict} ], errors: [...],
- *     records: { Entries: [...], FieldNotes: [...], Prompts: [...], Profile: [...], Conflicts: [...] },
+ *     records: { Entries: [...], FieldNotes: [...], Profile: [...], Conflicts: [...] },
  *     context: { "2026-12-08": [ rows ] }, cursor: 130, more: false, server_time }
  *
  * Conflict rule for free text: if the server's current value differs from the
@@ -26,7 +26,6 @@ var PULL_PAGE = 400;
 var KEY_PATTERNS = {
   Entries: /^\d{4}-\d{2}-\d{2}$/,
   FieldNotes: /^[0-9a-fA-F-]{36}$/,
-  Prompts: /^[A-Za-z0-9_-]{1,32}$/,
   Profile: /^[a-z0-9_]{1,64}$/,
   Conflicts: /^[0-9a-fA-F-]{36}$/
 };
@@ -59,7 +58,6 @@ function doPost(e) {
 
     var out = withLock_(function () {
       var res = applyChanges_(body.changes || [], String(body.device || ''), String(body.app_version || ''));
-      try { geocodePending_(10); } catch (err) { res.errors.push('geocode: ' + err.message); }
       var page = collectSince_(Number(body.cursor) || 0, PULL_PAGE);
       if ((body.changes || []).length) {
         logSync_('sync', (body.device || '?') + ': ' + res.applied.length + ' applied, ' +
@@ -148,10 +146,6 @@ function applyOne_(t, conflictsT, key, fields, base, device, appVersion) {
       return;
     }
 
-    if (t.name === 'Prompts' && f === 'last_used') {
-      if (String(incoming) > String(cur)) rec[f] = incoming; // keep the later date
-      return;
-    }
     rec[f] = incoming;
   });
 
@@ -160,16 +154,15 @@ function applyOne_(t, conflictsT, key, fields, base, device, appVersion) {
     rec.word_count = def.text.reduce(function (n, f) { return n + countWords_(rec[f]); }, 0);
     if (!rec.created_at) rec.created_at = now;
     if (!rec.updated_at) rec.updated_at = now;
-    if (!rec.privacy) rec.privacy = 'family';
+    if (!rec.privacy) rec.privacy = 'public';
     if (!rec.entry_type) rec.entry_type = 'full';
     if (appVersion) rec.app_version = appVersion;
     if (device) rec.device = device;
   }
   if (t.name === 'FieldNotes') {
     if (!rec.created_at) rec.created_at = now;
-    if (!rec.privacy) rec.privacy = 'family';
+    if (!rec.privacy) rec.privacy = 'public';
     if (device) rec.device = device;
-    if (rec.lat === '' || rec.lng === '') rec.place_name = rec.place_name || '';
   }
   if (t.name === 'Conflicts' && rec.resolved === true) clearConflictFlagIfDone_(rec);
 

@@ -14,6 +14,7 @@ function onOpen() {
     .addItem('Show app connection (URL + token)', 'showConnectionInfo')
     .addItem('Rotate token (lost device)', 'rotateToken')
     .addItem('Reinstall nightly trigger', 'installTriggers')
+    .addItem('Remove retired data (one time)', 'removeRetiredData')
     .addToUi();
 }
 
@@ -142,4 +143,42 @@ function esc_(s) {
 function notify_(msg) {
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (err) { /* no UI in editor runs */ }
+}
+
+/**
+ * One-time cleanup (schema 2): deletes the retired columns, the Prompts tab
+ * and location context rows. Safe to run again; it skips what is already gone.
+ */
+function removeRetiredData() {
+  var ss = ss_();
+  var retired = {
+    Entries: ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until', 'mentions_living_others'],
+    FieldNotes: ['lat', 'lng', 'accuracy_m', 'place_name', 'seal_until', 'mentions_living_others']
+  };
+  var log = [];
+  withLock_(function () {
+    Object.keys(retired).forEach(function (name) {
+      var sh = ss.getSheetByName(name);
+      if (!sh || !sh.getLastColumn()) return;
+      var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+      for (var c = header.length - 1; c >= 0; c--) {
+        if (retired[name].indexOf(header[c]) !== -1) { sh.deleteColumn(c + 1); log.push(name + '.' + header[c]); }
+      }
+    });
+    var prompts = ss.getSheetByName('Prompts');
+    if (prompts) { ss.deleteSheet(prompts); log.push('Prompts tab'); }
+    var ctx = openTable_('Context');
+    var n = deleteWhere_(ctx, function (o) { return o.source === 'location'; });
+    if (n) log.push(n + ' location rows');
+    ['Entries', 'FieldNotes'].forEach(function (name) {
+      var t = openTable_(name), col = t.col.privacy;
+      if (col === undefined) return;
+      t.rows.forEach(function (r, i) {
+        if (String(r[col]) === 'sealed') { t.sheet.getRange(i + 2, col + 1).setValue("'family"); log.push(name + ' row ' + (i + 2) + ' unsealed'); }
+      });
+    });
+  });
+  setupDaybook(); // rewrites the Meta dictionary for schema 2
+  logSync_('cleanup', log.join(', ') || 'nothing to remove');
+  notify_('Removed: ' + (log.join(', ') || 'nothing (already clean)'));
 }

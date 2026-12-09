@@ -7,7 +7,7 @@
  * or into dates ("2026-12-08") and keeps every cell exactly as typed.
  */
 
-var DATE_ONLY_COLUMNS = { date: 1, entry_date: 1, seal_until: 1, last_used: 1, as_of: 1 };
+var DATE_ONLY_COLUMNS = { date: 1, entry_date: 1, as_of: 1 };
 
 function ss_() {
   return SpreadsheetApp.getActiveSpreadsheet();

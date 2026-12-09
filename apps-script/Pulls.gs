@@ -32,24 +32,11 @@ function pullDay(date) {
 
   var summary = withLock_(function () {
     var out = {};
-    try { geocodePending_(50); } catch (err) { errors.geocode = err.message; }
-    var pins = [];
-    try { pins = pinItems_(date); } catch (err) { errors.pins = err.message; }
-
     var ctx = openTable_('Context');
     ['tasks', 'gmail', 'granola'].forEach(function (s) {
       if (fetched[s]) out[s] = replaceContext_(ctx, date, s, fetched[s]);
     });
-    if (fetched.calendar) {
-      out.calendar = replaceContext_(ctx, date, 'calendar', fetched.calendar.events);
-      out.location = replaceContext_(ctx, date, 'location', fetched.calendar.places.concat(pins));
-    } else if (!errors.pins) {
-      // Calendar failed: keep its old locations, but still record pins.
-      var old = ctx.rows.map(function (r) { return rowToObj_(ctx, r); }).filter(function (o) {
-        return o.date === date && o.source === 'location' && String(o.source_key).indexOf('cal:') === 0;
-      });
-      out.location = replaceContext_(ctx, date, 'location', old.concat(pins));
-    }
+    if (fetched.calendar) out.calendar = replaceContext_(ctx, date, 'calendar', fetched.calendar.events);
     return out;
   });
 
@@ -117,7 +104,7 @@ function fetchTasks_(win) {
 function fetchCalendar_(win, date) {
   var ids = String(getSetting_(PROP.CALENDAR_IDS, DEFAULTS.CALENDAR_IDS)).split(',')
     .map(function (s) { return s.trim(); }).filter(String);
-  var events = [], places = [];
+  var events = [];
   ids.forEach(function (calId) {
     var pageToken;
     do {
@@ -150,15 +137,11 @@ function fetchCalendar_(win, date) {
 
         var key = calId + ':' + ev.id;
         events.push({ time: time, title: ev.summary || '(no title)', detail: detail.join('; '), source_key: key });
-        if (ev.location) {
-          places.push({ time: time, title: ev.location, detail: 'calendar event: ' + (ev.summary || ''),
-            source_key: 'cal:' + key });
-        }
       });
       pageToken = res.nextPageToken;
     } while (pageToken);
   });
-  return { events: events, places: places };
+  return { events: events };
 }
 
 // ---------------------------------------------------------------- Gmail (metadata only)
@@ -253,37 +236,3 @@ function fetchGranola_(win) {
   return items;
 }
 
-// ---------------------------------------------------------------- Field-note pins
-
-/** Looks up place names for pinned notes that do not have one yet. Caller holds the lock. */
-function geocodePending_(limit) {
-  var t = openTable_('FieldNotes');
-  var done = 0;
-  for (var i = 0; i < t.rows.length && done < limit; i++) {
-    var o = rowToObj_(t, t.rows[i]);
-    if (o.lat === '' || o.lng === '' || o.place_name !== '' || o.deleted === true) continue;
-    var res = Maps.newGeocoder().reverseGeocode(Number(o.lat), Number(o.lng));
-    done++;
-    var name = (res && res.status === 'OK' && res.results.length) ? res.results[0].formatted_address
-      : (res && res.status === 'ZERO_RESULTS' ? '(no address found)' : '');
-    if (!name) continue;
-    o.place_name = name;
-    o.rev = nextRev_();
-    putObj_(t, o);
-  }
-  return done;
-}
-
-function pinItems_(date) {
-  var t = openTable_('FieldNotes');
-  return t.rows.map(function (r) { return rowToObj_(t, r); }).filter(function (o) {
-    return o.entry_date === date && o.lat !== '' && o.deleted !== true;
-  }).map(function (o) {
-    return {
-      time: o.timestamp,
-      title: o.place_name || (o.lat + ', ' + o.lng),
-      detail: 'field-note pin (' + o.lat + ', ' + o.lng + ')',
-      source_key: 'note:' + o.id
-    };
-  });
-}

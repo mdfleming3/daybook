@@ -38,7 +38,7 @@ The manifest also turns on the Tasks, Calendar, Gmail and Drive services. You do
 | Allow this application to run when you are not present | The nightly pull at 23:30 |
 | Display and run third-party web content in prompts and sidebars | The Daybook menu dialogs |
 
-When setup finishes, your sheet will have the tabs **Entries, FieldNotes, Context, Prompts, Profile, Conflicts, SyncLog, Meta**, and the nightly trigger will be installed.
+When setup finishes, your sheet will have the tabs **Entries, FieldNotes, Context, Profile, Conflicts, SyncLog, Meta**, and the nightly trigger will be installed.
 
 ## 4. Deploy the sync endpoint
 

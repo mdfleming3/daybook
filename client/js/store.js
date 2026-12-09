@@ -6,10 +6,9 @@
 // values together with the last server version as the conflict base.
 
 import * as db from './db.js';
-import { APP_VERSION, uuid, isoLocal, timeZone, entryDateFor, daysBetween, hash, wordCount } from './util.js';
+import { APP_VERSION, uuid, isoLocal, timeZone, entryDateFor, wordCount } from './util.js';
 
-export const TEXT_FIELDS = ['day', 'material', 'senses', 'people', 'inner', 'prompt_answer'];
-export const PROMPT_REPEAT_DAYS = 120;
+export const TEXT_FIELDS = ['day', 'senses', 'people', 'inner'];
 
 // ------------------------------------------------------------------ settings
 
@@ -18,7 +17,6 @@ const DEFAULT_SETTINGS = {
   token: '',
   device: /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : 'computer',
   dayStartHour: 4,
-  pinsDefault: false,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -76,7 +74,7 @@ function notifyChanged() {
 export const pendingCount = () => db.count('pending');
 
 // Stores a save may touch, including `server` (read for conflict bases).
-const W_ENTRY = ['entries', 'pending', 'prompts', 'server'];
+const W_ENTRY = ['entries', 'pending', 'server'];
 const W_NOTE = ['notes', 'pending', 'server'];
 
 // ------------------------------------------------------------------ entries
@@ -84,9 +82,8 @@ const W_NOTE = ['notes', 'pending', 'server'];
 function blankEntry(date) {
   const now = isoLocal();
   return {
-    date, day: '', material: '', senses: '', people: '', inner: '',
-    prompt_id: '', prompt_text: '', prompt_answer: '',
-    entry_type: 'full', privacy: 'family', seal_until: '', mentions_living_others: false,
+    date, day: '', senses: '', people: '', inner: '',
+    entry_type: 'full', privacy: 'public',
     word_count: 0, tz: timeZone(), created_at: now, updated_at: now,
     device: settings.device, app_version: APP_VERSION, has_conflict: false,
   };
@@ -116,14 +113,6 @@ export async function saveEntry(date, patch) {
       : Object.keys(e).filter((k) => k !== 'date' && k !== 'word_count' && (e[k] !== '' || k in patch));
     await markPending(a, 'Entries', date, fields);
 
-    // A bank prompt counts as "used" once it has an answer (for the 120-day rule).
-    if ('prompt_answer' in patch && e.prompt_answer && e.prompt_id && !e.prompt_id.startsWith('seed-')) {
-      const p = await a.get('prompts', e.prompt_id);
-      if (p && String(p.last_used || '') < date) {
-        await a.put('prompts', { ...p, last_used: date });
-        await markPending(a, 'Prompts', p.id, ['last_used']);
-      }
-    }
     return e;
   });
   notifyChanged();
@@ -137,8 +126,8 @@ export async function addNote({ text, entry_date, privacy }) {
   const n = {
     id: uuid(), timestamp: isoLocal(now),
     entry_date: entry_date || entryDateFor(now, Number(settings.dayStartHour) || 0),
-    text, lat: '', lng: '', accuracy_m: '', place_name: '',
-    privacy: privacy || 'family', seal_until: '', mentions_living_others: false,
+    text,
+    privacy: privacy || 'public',
     created_at: isoLocal(now), updated_at: isoLocal(now), device: settings.device,
     deleted: false, has_conflict: false,
   };
@@ -192,40 +181,9 @@ export async function dayStatuses(dates) {
 
 export const getContext = (date) => db.get('context', date);
 
-// ------------------------------------------------------------------ prompts
-
-// Used until the full prompt bank arrives from the sheet (Phase 5).
-export const SEED_PROMPTS = [
-  { id: 'seed-1', theme: 'home and objects', text: 'Give a room-by-room tour of your home to someone in 2126.' },
-  { id: 'seed-2', theme: 'money and the cost of living', text: "What did this week's groceries cost? List items and prices." },
-  { id: 'seed-3', theme: 'technology and media habits', text: 'How did you learn something today? Who told you, and through what?' },
-  { id: 'seed-4', theme: 'things disappearing and appearing', text: 'What does everyone do now that will seem strange in 50 years?' },
-  { id: 'seed-5', theme: 'food and cooking', text: 'Write down a family recipe the way you actually make it.' },
-];
-
-function isActive(p) {
-  return !(p.active === false || p.active === 'FALSE' || p.active === 'false');
-}
-
-/**
- * Picks the day's question: active, not used within 120 days of `date`
- * (either side, so back-filling respects it too), stable for a given date,
- * skipping any ids in `exclude`.
- */
-export async function choosePrompt(date, exclude = []) {
-  const bank = (await db.all('prompts')).filter(isActive);
-  const pool = bank.length ? bank : SEED_PROMPTS;
-  let eligible = pool.filter((p) => !exclude.includes(p.id) &&
-    (!p.last_used || Math.abs(daysBetween(String(p.last_used).slice(0, 10), date)) >= PROMPT_REPEAT_DAYS));
-  if (!eligible.length) eligible = pool.filter((p) => !exclude.includes(p.id));
-  if (!eligible.length) eligible = pool;
-  eligible.sort((x, y) => String(x.id).localeCompare(String(y.id)));
-  return eligible[hash(date + '|' + exclude.length) % eligible.length];
-}
-
 // ------------------------------------------------------------------ backup
 
-const BACKUP_STORES = ['entries', 'notes', 'prompts', 'profile', 'conflicts', 'context', 'pending', 'server'];
+const BACKUP_STORES = ['entries', 'notes', 'profile', 'conflicts', 'context', 'pending', 'server'];
 
 export async function exportBackup() {
   const data = await db.tx(BACKUP_STORES, 'readonly', async (a) => {
@@ -265,7 +223,6 @@ export async function importBackup(json) {
         taken++;
       }
     }
-    for (const p of d.prompts || []) if (!(await a.get('prompts', p.id))) await a.put('prompts', p);
     for (const p of d.profile || []) if (!(await a.get('profile', p.field))) await a.put('profile', p);
     for (const c of d.context || []) if (!(await a.get('context', c.date))) await a.put('context', c);
   });
@@ -317,4 +274,37 @@ export async function resolveConflict(c, text) {
     }
   });
   notifyChanged();
+}
+
+// ------------------------------------------------------------------ retired data
+
+const RETIRED = ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until',
+  'mentions_living_others', 'lat', 'lng', 'accuracy_m', 'place_name'];
+
+/** One time per device: deletes removed features' data (prompts, pins, seals) from local storage. */
+export async function purgeRetired() {
+  if (localStorage.getItem('purged-v2')) return;
+  await db.tx(['entries', 'notes', 'prompts', 'pending', 'server', 'context'], 'readwrite', async (a) => {
+    for (const s of ['entries', 'notes', 'server']) {
+      for (const r of await a.all(s)) {
+        if (!RETIRED.some((f) => f in r) && r.privacy !== 'sealed') continue;
+        const c = { ...r };
+        RETIRED.forEach((f) => delete c[f]);
+        if (c.privacy === 'sealed') c.privacy = 'family';
+        await a.put(s, c);
+      }
+    }
+    for (const p of await a.all('pending')) {
+      if (p.table === 'Prompts') { await a.del('pending', p.pk); continue; }
+      const fields = p.fields.filter((f) => !RETIRED.includes(f));
+      if (!fields.length) await a.del('pending', p.pk);
+      else if (fields.length !== p.fields.length) await a.put('pending', { ...p, fields });
+    }
+    for (const p of await a.all('prompts')) await a.del('prompts', p.id);
+    for (const c of await a.all('context')) {
+      if (!(c.rows || []).some((r) => r.source === 'location')) continue;
+      await a.put('context', { ...c, rows: c.rows.filter((r) => r.source !== 'location') });
+    }
+  });
+  localStorage.setItem('purged-v2', '1');
 }

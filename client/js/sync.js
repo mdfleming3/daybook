@@ -13,8 +13,8 @@ import * as db from './db.js';
 import { getSettings } from './store.js';
 import { APP_VERSION, isoLocal } from './util.js';
 
-const STORE_OF = { Entries: 'entries', FieldNotes: 'notes', Prompts: 'prompts', Profile: 'profile', Conflicts: 'conflicts' };
-const KEY_OF = { entries: 'date', notes: 'id', prompts: 'id', profile: 'field', conflicts: 'id' };
+const STORE_OF = { Entries: 'entries', FieldNotes: 'notes', Profile: 'profile', Conflicts: 'conflicts' };
+const KEY_OF = { entries: 'date', notes: 'id', profile: 'field', conflicts: 'id' };
 const BATCH = 150;
 const TIMEOUT_MS = 45000;
 
