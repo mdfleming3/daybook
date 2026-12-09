@@ -55,8 +55,8 @@ main { max-width: 720px; margin: 0 auto; padding: 0.25rem 1rem 2rem; }
 }
 .tabs a { flex: 0 1 8rem; text-align: center; padding: 0.5rem 0; color: var(--muted); font-size: 0.9rem; border-radius: 999px; }
 .tabs a.on { color: var(--text); background: var(--surface); font-weight: 600; }
-body[data-screen="close"] .tabs, body[data-screen="min"] .tabs { display: none; }
-body[data-screen="close"], body[data-screen="min"] { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+body[data-screen="close"] .tabs { display: none; }
+body[data-screen="close"] { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 
 .card { background: var(--surface); border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; }
 .row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
@@ -115,7 +115,6 @@ ul.review li { padding: 0.35rem 0; }
 .ok { color: var(--ok); }
 
 .badge { font-size: 0.72rem; padding: 0.12rem 0.55rem; border-radius: 999px; background: var(--surface); color: var(--ok); }
-.badge.short { color: var(--text); }
 .badge.empty { color: var(--muted); }
 .badge.warn { color: var(--warn); }
 

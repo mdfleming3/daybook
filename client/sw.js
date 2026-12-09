@@ -1,7 +1,7 @@
 // Daybook service worker: keeps the app itself available with no internet.
 // Journal data lives in IndexedDB, not here. Bump VERSION whenever any file below changes.
 
-const VERSION = 'daybook-v0.5.1';
+const VERSION = 'daybook-v0.6.0';
 const SHELL = [
   './',
   './index.html',
@@ -12,9 +12,9 @@ const SHELL = [
   './js/util.js',
   './js/sync.js',
   './manifest.webmanifest',
-  './icons/icon-180.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
+  './icons/dot-180.png',
+  './icons/dot-192.png',
+  './icons/dot-512.png',
 ];
 
 self.addEventListener('install', (event) => {

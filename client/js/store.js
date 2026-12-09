@@ -8,7 +8,7 @@
 import * as db from './db.js';
 import { APP_VERSION, uuid, isoLocal, timeZone, entryDateFor, wordCount } from './util.js';
 
-export const TEXT_FIELDS = ['day', 'senses', 'people', 'inner'];
+export const TEXT_FIELDS = ['day', 'inner'];
 
 // ------------------------------------------------------------------ settings
 
@@ -82,8 +82,8 @@ const W_NOTE = ['notes', 'pending', 'server'];
 function blankEntry(date) {
   const now = isoLocal();
   return {
-    date, day: '', senses: '', people: '', inner: '',
-    entry_type: 'full', privacy: 'public',
+    date, day: '', inner: '',
+    privacy: 'public',
     word_count: 0, tz: timeZone(), created_at: now, updated_at: now,
     device: settings.device, app_version: APP_VERSION, has_conflict: false,
   };
@@ -278,12 +278,12 @@ export async function resolveConflict(c, text) {
 
 // ------------------------------------------------------------------ retired data
 
-const RETIRED = ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until',
+const RETIRED = ['senses', 'people', 'entry_type', 'material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until',
   'mentions_living_others', 'lat', 'lng', 'accuracy_m', 'place_name'];
 
 /** One time per device: deletes removed features' data (prompts, pins, seals) from local storage. */
 export async function purgeRetired() {
-  if (localStorage.getItem('purged-v2')) return;
+  if (localStorage.getItem('purged-v3')) return;
   await db.tx(['entries', 'notes', 'prompts', 'pending', 'server', 'context'], 'readwrite', async (a) => {
     for (const s of ['entries', 'notes', 'server']) {
       for (const r of await a.all(s)) {
@@ -306,5 +306,5 @@ export async function purgeRetired() {
       await a.put('context', { ...c, rows: c.rows.filter((r) => r.source !== 'location') });
     }
   });
-  localStorage.setItem('purged-v2', '1');
+  localStorage.setItem('purged-v3', '1'); for (const k of Object.keys(localStorage)) if (k.startsWith('draft-min-')) localStorage.removeItem(k);
 }

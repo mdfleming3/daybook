@@ -55,7 +55,7 @@ function onSynced() {
   refreshStatus();
   const screen = document.body.dataset.screen;
   const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
-  if (typing || screen === 'close' || screen === 'min' || screen === 'note' || screen === 'settings') return;
+  if (typing || screen === 'close' || screen === 'note' || screen === 'settings') return;
   route();
 }
 
@@ -115,7 +115,6 @@ async function route() {
     if (!name) await renderHome(view);
     else if (name === 'note') await renderNote(view, a, b);
     else if (name === 'close') await renderClose(view, a || store.today(), Number(b) || 0);
-    else if (name === 'min') await renderMin(view, a || store.today());
     else if (name === 'days') await renderDays(view);
     else if (name === 'day') await renderDay(view, a);
     else if (name === 'settings') await renderSettings(view);
@@ -175,8 +174,8 @@ async function renderHome(view) {
   save.addEventListener('click', () => localStorage.removeItem(draftKey));
 
   const words = store.entryWords(entry);
-  let closeText = 'Not started · about 10 minutes';
-  if (entry && entry.day) closeText = (entry.entry_type === 'short' ? 'Short entry' : 'Written') + ` · ${words} words`;
+  let closeText = 'Not started · about 5 minutes';
+  if (entry && entry.day) closeText = `Written · ${words} words`;
   else if (words) closeText = `In progress · ${words} words`;
 
   const list = h('ul', { class: 'notes' });
@@ -189,8 +188,7 @@ async function renderHome(view) {
     h('section', { class: 'card' },
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', {}, 'Close the day'), h('p', { class: 'muted small' }, closeText))),
       h('div', { class: 'row gap' },
-        h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, entry && words ? 'Continue' : 'Close the day'),
-        h('a', { class: 'button grow', href: `#/min/${date}` }, '3-minute entry'))),
+        h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, entry && words ? 'Continue' : 'Close the day'))),
     notesHead,
     list,
     installHint());
@@ -271,8 +269,6 @@ const NUDGES = [
 const STEPS = [
   { kind: 'context', title: 'Context' },
   { kind: 'text', field: 'day', title: 'The day', hint: '3–6 sentences on what happened, in order. This is the only required part.', placeholder: 'Where did the day start? What happened next?' },
-  { kind: 'text', field: 'senses', title: 'Senses and surroundings', hint: 'One vivid concrete detail: a sound, smell, scene, or the light.', placeholder: 'One thing you noticed…' },
-  { kind: 'text', field: 'people', title: 'People and talk', hint: 'Who you were with. Phrases said word for word, slang, jokes. What people around you were worried about or excited by.', placeholder: 'Who, and what they actually said…' },
   { kind: 'text', field: 'inner', title: 'Inner life', hint: 'What you felt, thought or decided, and why. One opinion or belief you hold today.', placeholder: 'I felt… I decided… I believe…' },
   { kind: 'review', title: 'File it' },
 ];
@@ -400,7 +396,7 @@ async function reviewBlock(date, entry) {
     const e = await store.getEntry(date);
     if (!e || !String(e.day || '').trim()) { toast('Write “The day” first. It’s the only required part.'); go(`#/close/${date}/1`); return; }
     await store.saveEntry(date, {
-      privacy: privacy.value, entry_type: 'full',
+      privacy: privacy.value,
     });
     sessionStorage.removeItem('timer-' + date);
     toast('Filed. It will reach your sheet at the next sync.');
@@ -412,37 +408,6 @@ async function reviewBlock(date, entry) {
     await notesDetails(date),
     file);
   return out;
-}
-
-// ------------------------------------------------------------------ minimum entry
-
-async function renderMin(view, date) {
-  const entry = await store.getEntry(date);
-  const day = autosize(h('textarea', { rows: 5, value: entry ? entry.day : '', placeholder: 'What happened, in order. 3–6 sentences.' }));
-  const detail = h('textarea', { rows: 2, value: entry ? entry.senses : '', placeholder: 'One concrete detail: a price, a sound, a phrase someone said…' });
-  const save = h('button', { class: 'primary wide', type: 'button' }, 'Save short entry');
-  save.addEventListener('click', async () => {
-    if (!day.value.trim()) { day.focus(); toast('Write a few sentences about the day.'); return; }
-    const hasMore = entry && ['people', 'inner'].some((f) => String(entry[f] || '').trim());
-    await store.saveEntry(date, { day: day.value, senses: detail.value, entry_type: hasMore ? entry.entry_type : 'short' });
-    localStorage.removeItem('draft-min-' + date);
-    toast('Saved. Short days count too.');
-    go(date === store.today() ? '#/' : `#/day/${date}`);
-  });
-  const draftKey = 'draft-min-' + date;
-  const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
-  if (draft && !(entry && entry.day)) { day.value = draft.day || ''; detail.value = draft.detail || ''; }
-  const keep = () => localStorage.setItem(draftKey, JSON.stringify({ day: day.value, detail: detail.value }));
-  day.addEventListener('input', keep);
-  detail.addEventListener('input', keep);
-
-  add(view, 
-    h('div', { class: 'flow-top' }, h('a', { href: '#/', class: 'muted small' }, '✕ Close'), h('span', { class: 'small' }, shortDate(date)), h('span')),
-    h('h1', {}, '3-minute entry'),
-    h('label', { class: 'field' }, 'The day', day),
-    h('label', { class: 'field' }, 'One detail', detail),
-    save,
-    h('p', { class: 'muted small' }, 'You can finish the rest of this day later from Days.'));
 }
 
 // ------------------------------------------------------------------ days
@@ -458,7 +423,7 @@ async function renderDays(view, span = 60) {
     const s = st[d];
     const e = s.entry;
     const badge = !e || !String(e.day || '').trim() ? h('span', { class: 'badge empty' }, s.words ? 'started' : '—')
-      : h('span', { class: 'badge' + (e.entry_type === 'short' ? ' short' : '') }, e.entry_type === 'short' ? 'short' : 'full');
+      : h('span', { class: 'badge' }, 'written');
     return h('li', {}, h('a', { href: `#/day/${d}` },
       h('span', { class: 'grow' }, d === today ? 'Today' : shortDate(d)),
       s.notes ? h('span', { class: 'muted small' }, `${s.notes} note${s.notes === 1 ? '' : 's'}`) : null,
@@ -474,11 +439,10 @@ async function renderDay(view, date) {
   const [e, notes] = await Promise.all([store.getEntry(date), store.notesFor(date)]);
   add(view, h('h1', {}, longDate(date)),
     h('div', { class: 'row gap' },
-      h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, e && e.day ? 'Edit this day' : 'Write this day'),
-      h('a', { class: 'button grow', href: `#/min/${date}` }, '3-minute entry')));
+      h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, e && e.day ? 'Edit this day' : 'Write this day')));
 
   if (e) {
-    const meta = [e.entry_type === 'short' ? 'Short entry' : 'Full entry', `${store.entryWords(e)} words`, e.privacy === 'family' ? 'Family only' : 'Historians'];
+    const meta = [`${store.entryWords(e)} words`, e.privacy === 'family' ? 'Family only' : 'Historians'];
     add(view, h('p', { class: 'muted small' }, meta.join(' · ')));
     for (const s of STEPS.filter((x) => x.field)) {
       if (!String(e[s.field] || '').trim()) continue;

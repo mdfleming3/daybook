@@ -52,13 +52,13 @@ function testSyncAndConflict() {
   var cursor = start.cursor;
 
   var r1 = post({ device: 'phone', cursor: cursor, changes: [
-    { table: 'Entries', key: D, fields: { day: 'Phone wrote this.', entry_type: 'short' }, base: {} }] });
+    { table: 'Entries', key: D, fields: { day: 'Phone wrote this.' }, base: {} }] });
   check('entry created', r1.ok && r1.applied[0] && !r1.applied[0].conflict);
   check('formula-looking text stays text', (function () {
     var r = post({ device: 'phone', cursor: cursor, changes: [
-      { table: 'Entries', key: D, fields: { senses: '=1+1 and 2026-12-08' }, base: {} }] });
+      { table: 'Entries', key: D, fields: { inner: '=1+1 and 2026-12-08' }, base: {} }] });
     var e = getObj_(openTable_('Entries'), D);
-    return r.ok && e.senses === '=1+1 and 2026-12-08';
+    return r.ok && e.inner === '=1+1 and 2026-12-08';
   })());
 
   // Laptop saw the phone's version and edits it: no conflict.
@@ -86,7 +86,7 @@ function testSyncAndConflict() {
     { table: 'Conflicts', key: conflicts[0].id, fields: { resolved: true } }] });
   e = getObj_(openTable_('Entries'), D);
   check('merge applied and flag cleared', r4.ok && e.day === 'Laptop edit. Phone offline edit.' && e.has_conflict === false);
-  check('word count computed', Number(e.word_count) === 8); // 5 in "day" + 3 in "senses"
+  check('word count computed', Number(e.word_count) === 8); // 5 in "day" + 3 in "inner"
 
   // Clean up.
   withLock_(function () {

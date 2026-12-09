@@ -155,7 +155,6 @@ function applyOne_(t, conflictsT, key, fields, base, device, appVersion) {
     if (!rec.created_at) rec.created_at = now;
     if (!rec.updated_at) rec.updated_at = now;
     if (!rec.privacy) rec.privacy = 'public';
-    if (!rec.entry_type) rec.entry_type = 'full';
     if (appVersion) rec.app_version = appVersion;
     if (device) rec.device = device;
   }

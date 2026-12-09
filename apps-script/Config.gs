@@ -6,7 +6,7 @@
  * setupDaybook() adds any column that is missing.
  */
 
-var SCHEMA_VERSION = 2;
+var SCHEMA_VERSION = 3;
 
 /** Settings kept in Script Properties (File > Project properties > Script properties). */
 var PROP = {
@@ -37,12 +37,12 @@ var TABS = {
   Entries: {
     key: 'date',
     synced: true,
-    columns: ['date', 'day', 'senses', 'people', 'inner',
-      'entry_type', 'privacy', 'word_count', 'tz', 'created_at', 'updated_at',
+    columns: ['date', 'day', 'inner',
+      'privacy', 'word_count', 'tz', 'created_at', 'updated_at',
       'device', 'app_version', 'rev', 'has_conflict'],
-    fields: ['day', 'senses', 'people', 'inner', 'entry_type', 'privacy',
+    fields: ['day', 'inner', 'privacy',
       'tz', 'created_at', 'updated_at', 'device', 'app_version', 'has_conflict'],
-    text: ['day', 'senses', 'people', 'inner']
+    text: ['day', 'inner']
   },
   FieldNotes: {
     key: 'id',
@@ -91,10 +91,7 @@ var DICTIONARY = [
   ['*', 'about', 'Daybook is a daily journal kept for future readers, after the Mass Observation method (Britain, 1937): it records the ordinary texture of daily life that public records miss. All times are ISO 8601 with a time-zone offset. A "day" starts at 04:00 local time, so a note written at 01:00 belongs to the previous day.'],
   ['Entries', 'date', 'The day this entry is about (YYYY-MM-DD). One row per day.'],
   ['Entries', 'day', '"The day": 3–6 sentences on what happened, in order. The only required section.'],
-  ['Entries', 'senses', '"Senses and surroundings": one concrete sensory detail.'],
-  ['Entries', 'people', '"People and talk": who the author was with, words said exactly, slang, jokes, what people were worried about or excited by.'],
   ['Entries', 'inner', '"Inner life": feelings, thoughts, decisions and why; one opinion or belief held that day.'],
-  ['Entries', 'entry_type', '"full" or "short" (a minimum entry written on a busy day).'],
   ['Entries', 'privacy', '"public" (may be shown to historians; the default) or "family" (family only).'],
   ['Entries', 'word_count', 'Number of words written in the entry, computed by the server.'],
   ['Entries', 'tz', 'IANA time zone the author was in, e.g. America/Chicago.'],

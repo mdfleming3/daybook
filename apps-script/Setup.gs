@@ -148,13 +148,14 @@ function notify_(msg) {
 }
 
 /**
- * One-time cleanup (schema 2): deletes the retired columns, the Prompts tab
+ * One-time cleanup (schemas 2 and 3): deletes the retired columns, the Prompts tab
  * and location context rows. Safe to run again; it skips what is already gone.
  */
 function removeRetiredData() {
   var ss = ss_();
   var retired = {
-    Entries: ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until', 'mentions_living_others'],
+    Entries: ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until', 'mentions_living_others',
+      'senses', 'people', 'entry_type'],
     FieldNotes: ['lat', 'lng', 'accuracy_m', 'place_name', 'seal_until', 'mentions_living_others']
   };
   var log = [];
