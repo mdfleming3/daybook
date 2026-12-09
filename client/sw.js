@@ -1,7 +1,7 @@
 // Daybook service worker: keeps the app itself available with no internet.
 // Journal data lives in IndexedDB, not here. Bump VERSION whenever any file below changes.
 
-const VERSION = 'daybook-v0.4.0';
+const VERSION = 'daybook-v0.4.1';
 const SHELL = [
   './',
   './index.html',
@@ -39,7 +39,7 @@ self.addEventListener('fetch', (event) => {
     caches.open(VERSION).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true }) ||
         (req.mode === 'navigate' ? await cache.match('./index.html') : undefined);
-      const network = fetch(req).then((res) => {
+      const network = fetch(req, { cache: 'no-cache' }).then((res) => {
         if (res && res.ok && res.type === 'basic') cache.put(req, res.clone());
         return res;
       }).catch(() => undefined);
