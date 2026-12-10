@@ -185,8 +185,7 @@ async function renderHome(view) {
     h('h1', {}, longDate(date)),
     h('section', { class: 'card composer' }, ta, h('div', { class: 'row' }, status, h('span', { class: 'grow' }), save)),
     notesHead,
-    list,
-    installHint());
+    list);
 }
 
 function renderNotesList(ul, notes) {
@@ -197,11 +196,6 @@ function renderNotesList(ul, notes) {
     : [h('li', { class: 'muted empty' }, 'No notes yet.')]));
 }
 
-function installHint() {
-  const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  if (standalone || !/iPhone|iPad/.test(navigator.userAgent)) return null;
-  return h('p', { class: 'hint' }, 'To install: tap Share, then “Add to Home Screen”. Always open Daybook from that icon. It keeps its own storage, separate from Safari.');
-}
 
 // ------------------------------------------------------------------ note editor
 

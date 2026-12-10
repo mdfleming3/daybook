@@ -93,7 +93,6 @@ button.wide, .wide { display: block; width: 100%; margin: 0.6rem 0; }
 .small { font-size: 0.85rem; }
 .block { display: block; }
 .error { color: var(--danger); }
-.hint { color: var(--muted); font-size: 0.85rem; margin-top: 1.5rem; }
 
 ul.notes, ul.days, ul.ctx, ul.review { list-style: none; margin: 0; padding: 0; }
 ul.notes li a, ul.notes li { display: flex; gap: 0.85rem; align-items: baseline; color: var(--text); flex-wrap: wrap; }

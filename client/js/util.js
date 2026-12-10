@@ -1,6 +1,6 @@
 // Daybook — small helpers shared by every module.
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.7.1';
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
