@@ -13,8 +13,8 @@ import * as db from './db.js';
 import { getSettings } from './store.js';
 import { APP_VERSION, isoLocal } from './util.js';
 
-const STORE_OF = { Entries: 'entries', FieldNotes: 'notes', Profile: 'profile', Conflicts: 'conflicts' };
-const KEY_OF = { entries: 'date', notes: 'id', profile: 'field', conflicts: 'id' };
+const STORE_OF = { FieldNotes: 'notes', Profile: 'profile', Conflicts: 'conflicts' };
+const KEY_OF = { notes: 'id', profile: 'field', conflicts: 'id' };
 const BATCH = 150;
 const TIMEOUT_MS = 45000;
 
@@ -37,12 +37,6 @@ export function syncNow() {
   return running;
 }
 
-/** Asks the sheet to pull a day's context right now, then syncs. */
-export async function pullContextNow(date) {
-  const res = await post({ action: 'pull_context', date, cursor: await cursor(), changes: [] });
-  await applyResponse(res, []);
-  return res.pulled;
-}
 
 /** Checks the URL and token without sending anything. */
 export async function ping() {
@@ -79,7 +73,7 @@ async function run() {
 
 async function buildChanges(pend) {
   const changes = [], sent = [];
-  await db.tx(['entries', 'notes', 'prompts', 'profile', 'conflicts', 'pending'], 'readwrite', async (a) => {
+  await db.tx(['notes', 'profile', 'conflicts', 'pending'], 'readwrite', async (a) => {
     for (const p of pend) {
       const rec = await a.get(STORE_OF[p.table], p.key);
       if (!rec) { await a.del('pending', p.pk); continue; } // nothing left to send
@@ -125,7 +119,7 @@ async function post(body) {
 
 /** Files a server reply into IndexedDB, all in one transaction. */
 async function applyResponse(res, sent) {
-  await db.tx(['pending', 'server', 'entries', 'notes', 'prompts', 'profile', 'conflicts', 'context', 'kv'], 'readwrite', async (a) => {
+  await db.tx(['pending', 'server', 'notes', 'profile', 'conflicts', 'kv'], 'readwrite', async (a) => {
     // 1. Drop what the sheet accepted, unless it was edited again while in flight.
     const applied = new Map((res.applied || []).map((x) => [x.table + '|' + x.key, x]));
     for (const s of sent) {
@@ -158,8 +152,6 @@ async function applyResponse(res, sent) {
       }
     }
 
-    // 3. Context arrives as whole days.
-    for (const [date, rows] of Object.entries(res.context || {})) await a.put('context', { date, rows });
 
     if (res.cursor !== undefined) await a.put('kv', { k: 'cursor', value: res.cursor });
   });

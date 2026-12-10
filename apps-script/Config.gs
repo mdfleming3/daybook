@@ -6,26 +6,15 @@
  * setupDaybook() adds any column that is missing.
  */
 
-var SCHEMA_VERSION = 3;
+var SCHEMA_VERSION = 4;
 
 /** Settings kept in Script Properties (File > Project properties > Script properties). */
 var PROP = {
   TOKEN: 'DAYBOOK_TOKEN',          // shared secret the app sends with every request
-  REV: 'DAYBOOK_REV',              // global change counter used for sync
-  DAY_START_HOUR: 'DAY_START_HOUR',// a "day" runs from this hour to the same hour next day (default 4)
-  PULL_HOUR: 'PULL_HOUR',          // nightly pull hour (default 23)
-  PULL_MINUTE: 'PULL_MINUTE',      // nightly pull minute (default 30)
-  CALENDAR_IDS: 'CALENDAR_IDS',    // comma-separated; default "primary"
-  GRANOLA_API_KEY: 'GRANOLA_API_KEY', // optional; Granola Business/Enterprise only
-  ARCHIVE_FOLDER: 'ARCHIVE_FOLDER_NAME' // default "Daybook Archive" in My Drive
+  REV: 'DAYBOOK_REV'               // global change counter used for sync
 };
 
 var DEFAULTS = {
-  DAY_START_HOUR: 4,
-  PULL_HOUR: 23,
-  PULL_MINUTE: 30,
-  CALENDAR_IDS: 'primary',
-  ARCHIVE_FOLDER: 'Daybook Archive'
 };
 
 /**
@@ -34,16 +23,6 @@ var DEFAULTS = {
  * `text` lists the free-text fields that get conflict protection.
  */
 var TABS = {
-  Entries: {
-    key: 'date',
-    synced: true,
-    columns: ['date', 'day', 'inner',
-      'privacy', 'word_count', 'tz', 'created_at', 'updated_at',
-      'device', 'app_version', 'rev', 'has_conflict'],
-    fields: ['day', 'inner', 'privacy',
-      'tz', 'created_at', 'updated_at', 'device', 'app_version', 'has_conflict'],
-    text: ['day', 'inner']
-  },
   FieldNotes: {
     key: 'id',
     synced: true,
@@ -52,11 +31,6 @@ var TABS = {
     fields: ['timestamp', 'entry_date', 'text', 'privacy',
       'created_at', 'updated_at', 'device', 'deleted', 'has_conflict'],
     text: ['text']
-  },
-  Context: {
-    key: null,
-    synced: false, // sent to the app per date, see Sync.gs
-    columns: ['date', 'source', 'time', 'title', 'detail', 'pulled_at', 'source_key']
   },
   Profile: {
     key: 'field',
@@ -88,31 +62,12 @@ var TABS = {
 /** Plain-language data dictionary, written to the Meta tab for future readers. */
 var DICTIONARY = [
   ['*', 'schema_version', String(SCHEMA_VERSION)],
-  ['*', 'about', 'Daybook is a daily journal kept for future readers, after the Mass Observation method (Britain, 1937): it records the ordinary texture of daily life that public records miss. All times are ISO 8601 with a time-zone offset. A "day" starts at 04:00 local time, so a note written at 01:00 belongs to the previous day.'],
-  ['Entries', 'date', 'The day this entry is about (YYYY-MM-DD). One row per day.'],
-  ['Entries', 'day', '"The day": 3–6 sentences on what happened, in order. The only required section.'],
-  ['Entries', 'inner', '"Inner life": feelings, thoughts, decisions and why; one opinion or belief held that day.'],
-  ['Entries', 'privacy', '"public" (may be shown to historians; the default) or "family" (family only).'],
-  ['Entries', 'word_count', 'Number of words written in the entry, computed by the server.'],
-  ['Entries', 'tz', 'IANA time zone the author was in, e.g. America/Chicago.'],
-  ['Entries', 'created_at', 'When the entry was first written.'],
-  ['Entries', 'updated_at', 'When the entry was last changed.'],
-  ['Entries', 'device', 'Which device last saved it (e.g. "iPhone", "laptop").'],
-  ['Entries', 'app_version', 'Version of the Daybook app that saved it.'],
-  ['Entries', 'rev', 'Internal sync counter. Higher means changed more recently.'],
-  ['Entries', 'has_conflict', 'TRUE while two different versions of some text are waiting to be merged (see Conflicts).'],
+  ['*', 'about', 'Daybook is a collection of field notes kept for future readers: short observations of ordinary daily life that public records miss. All times are ISO 8601 with a time-zone offset. A "day" starts at 04:00 local time, so a note written at 01:00 belongs to the previous day.'],
   ['FieldNotes', 'id', 'Unique id (UUID) of a quick note taken during the day.'],
   ['FieldNotes', 'timestamp', 'When the note was taken.'],
   ['FieldNotes', 'entry_date', 'The day (YYYY-MM-DD) whose entry this note belongs to.'],
   ['FieldNotes', 'text', 'The note as typed or dictated.'],
   ['FieldNotes', 'deleted', 'TRUE if the author deleted the note. Kept so other devices learn of the deletion.'],
-  ['Context', 'date', 'The day this item belongs to.'],
-  ['Context', 'source', 'Where it was pulled from automatically: tasks, calendar, gmail or granola.'],
-  ['Context', 'time', 'Time of the item (ISO 8601), or "all day".'],
-  ['Context', 'title', 'Task title, event title, email subject, or meeting title.'],
-  ['Context', 'detail', 'Task list name, event location and attendees, email recipients, etc. Email bodies are never read.'],
-  ['Context', 'pulled_at', 'When the automation fetched it.'],
-  ['Context', 'source_key', 'The item\'s id in the source system; used to avoid duplicates.'],
   ['Profile', 'field', 'A fact about the author, for future readers.'],
   ['Profile', 'value', 'The fact.'],
   ['Profile', 'as_of', 'When the fact was last checked.'],

@@ -8,7 +8,6 @@
 import * as db from './db.js';
 import { APP_VERSION, uuid, isoLocal, timeZone, entryDateFor, wordCount } from './util.js';
 
-export const TEXT_FIELDS = ['day', 'inner'];
 
 // ------------------------------------------------------------------ settings
 
@@ -74,50 +73,7 @@ function notifyChanged() {
 export const pendingCount = () => db.count('pending');
 
 // Stores a save may touch, including `server` (read for conflict bases).
-const W_ENTRY = ['entries', 'pending', 'server'];
 const W_NOTE = ['notes', 'pending', 'server'];
-
-// ------------------------------------------------------------------ entries
-
-function blankEntry(date) {
-  const now = isoLocal();
-  return {
-    date, day: '', inner: '',
-    privacy: 'public',
-    word_count: 0, tz: timeZone(), created_at: now, updated_at: now,
-    device: settings.device, app_version: APP_VERSION, has_conflict: false,
-  };
-}
-
-export const getEntry = (date) => db.get('entries', date);
-
-export function entryWords(e) {
-  return e ? TEXT_FIELDS.reduce((n, f) => n + wordCount(e[f]), 0) : 0;
-}
-
-/** Applies `patch` to the day's entry (creating it if needed) and queues it. */
-export async function saveEntry(date, patch) {
-  const out = await db.tx(W_ENTRY, 'readwrite', async (a) => {
-    const existing = await a.get('entries', date);
-    if (!existing && Object.values(patch).every((v) => v === '')) return null; // nothing to create
-    const e = existing ? { ...existing } : blankEntry(date);
-    const changed = Object.keys(patch).filter((k) => e[k] !== patch[k]);
-    if (existing && !changed.length) return e;
-    Object.assign(e, patch, {
-      updated_at: isoLocal(), tz: timeZone(), device: settings.device, app_version: APP_VERSION,
-    });
-    e.word_count = entryWords(e);
-    await a.put('entries', e);
-    const meta = ['updated_at', 'tz', 'device', 'app_version'];
-    const fields = existing ? [...changed, ...meta]
-      : Object.keys(e).filter((k) => k !== 'date' && k !== 'word_count' && (e[k] !== '' || k in patch));
-    await markPending(a, 'Entries', date, fields);
-
-    return e;
-  });
-  notifyChanged();
-  return out;
-}
 
 // ------------------------------------------------------------------ field notes
 
@@ -166,24 +122,18 @@ export const getNote = (id) => db.get('notes', id);
 
 // ------------------------------------------------------------------ days overview
 
-/** Status of each date in `dates`: entry type, words, note count, conflict flag. */
-export async function dayStatuses(dates) {
-  return db.tx(['entries', 'notes'], 'readonly', async (a) => {
+/** Number of (not deleted) notes on each date in `dates`. */
+export async function noteCounts(dates) {
+  return db.tx(['notes'], 'readonly', async (a) => {
     const out = {};
-    for (const d of dates) {
-      const e = await a.get('entries', d);
-      const notes = (await a.byIndex('notes', 'entry_date', d)).filter((n) => !n.deleted).length;
-      out[d] = { entry: e || null, words: entryWords(e), notes };
-    }
+    for (const d of dates) out[d] = (await a.byIndex('notes', 'entry_date', d)).filter((n) => !n.deleted).length;
     return out;
   });
 }
 
-export const getContext = (date) => db.get('context', date);
-
 // ------------------------------------------------------------------ backup
 
-const BACKUP_STORES = ['entries', 'notes', 'profile', 'conflicts', 'context', 'pending', 'server'];
+const BACKUP_STORES = ['notes', 'profile', 'conflicts', 'pending', 'server'];
 
 export async function exportBackup() {
   const data = await db.tx(BACKUP_STORES, 'readonly', async (a) => {
@@ -206,15 +156,7 @@ export async function importBackup(json) {
   if (!json || json.format !== 'daybook-backup') throw new Error('This is not a Daybook backup file.');
   const d = json.data || {};
   let taken = 0;
-  await db.tx(['entries', 'notes', 'prompts', 'profile', 'context', 'pending', 'server'], 'readwrite', async (a) => {
-    for (const e of d.entries || []) {
-      const cur = await a.get('entries', e.date);
-      if (!cur || String(e.updated_at) > String(cur.updated_at)) {
-        await a.put('entries', e);
-        await markPending(a, 'Entries', e.date, Object.keys(e).filter((k) => k !== 'date' && k !== 'rev' && k !== 'word_count'));
-        taken++;
-      }
-    }
+  await db.tx(['notes', 'profile', 'pending', 'server'], 'readwrite', async (a) => {
     for (const n of d.notes || []) {
       const cur = await a.get('notes', n.id);
       if (!cur || String(n.updated_at) > String(cur.updated_at)) {
@@ -224,7 +166,6 @@ export async function importBackup(json) {
       }
     }
     for (const p of d.profile || []) if (!(await a.get('profile', p.field))) await a.put('profile', p);
-    for (const c of d.context || []) if (!(await a.get('context', c.date))) await a.put('context', c);
   });
   notifyChanged();
   return taken;
@@ -259,15 +200,14 @@ export async function openConflicts() {
  * them in that order). The other version stays in the Conflicts tab.
  */
 export async function resolveConflict(c, text) {
-  if (c.table === 'Entries') await saveEntry(c.record_key, { [c.field]: text });
-  else if (c.table === 'FieldNotes') await updateNote(c.record_key, { [c.field]: text });
+  if (c.table === 'FieldNotes') await updateNote(c.record_key, { [c.field]: text });
   else if (c.table === 'Profile') await saveProfile(c.record_key, text);
-  await db.tx(['conflicts', 'pending', 'server', 'entries', 'notes'], 'readwrite', async (a) => {
+  await db.tx(['conflicts', 'pending', 'server', 'notes'], 'readwrite', async (a) => {
     await a.put('conflicts', { ...c, resolved: true });
     await markPending(a, 'Conflicts', c.id, ['resolved']);
     const others = (await a.all('conflicts')).filter((x) =>
       x.id !== c.id && x.table === c.table && x.record_key === c.record_key && !isTrue(x.resolved));
-    const store = c.table === 'Entries' ? 'entries' : c.table === 'FieldNotes' ? 'notes' : null;
+    const store = c.table === 'FieldNotes' ? 'notes' : null;
     if (store && !others.length) {
       const rec = await a.get(store, c.record_key);
       if (rec) await a.put(store, { ...rec, has_conflict: false }); // the sheet clears its own flag
@@ -278,33 +218,33 @@ export async function resolveConflict(c, text) {
 
 // ------------------------------------------------------------------ retired data
 
-const RETIRED = ['senses', 'people', 'entry_type', 'material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until',
-  'mentions_living_others', 'lat', 'lng', 'accuracy_m', 'place_name'];
+const RETIRED = ['lat', 'lng', 'accuracy_m', 'place_name', 'seal_until', 'mentions_living_others'];
 
-/** One time per device: deletes removed features' data (prompts, pins, seals) from local storage. */
+/** One time per device: deletes removed features' data (entries, context, prompts, pins, seals). */
 export async function purgeRetired() {
-  if (localStorage.getItem('purged-v3')) return;
-  await db.tx(['entries', 'notes', 'prompts', 'pending', 'server', 'context'], 'readwrite', async (a) => {
-    for (const s of ['entries', 'notes', 'server']) {
+  if (localStorage.getItem('purged-v4')) return;
+  await db.tx(['entries', 'context', 'prompts', 'notes', 'pending', 'server', 'conflicts'], 'readwrite', async (a) => {
+    for (const s of ['entries', 'context', 'prompts']) for (const r of await a.all(s)) await a.del(s, r[s === 'entries' || s === 'context' ? 'date' : 'id']);
+    for (const r of await a.all('conflicts')) if (r.table === 'Entries') await a.del('conflicts', r.id);
+    for (const s of ['pending', 'server']) {
       for (const r of await a.all(s)) {
-        if (!RETIRED.some((f) => f in r) && r.privacy !== 'sealed') continue;
-        const c = { ...r };
-        RETIRED.forEach((f) => delete c[f]);
-        if (c.privacy === 'sealed') c.privacy = 'family';
-        await a.put(s, c);
+        if (/^(Entries|Prompts)\|/.test(r.pk)) { await a.del(s, r.pk); continue; }
+        if (s === 'pending') {
+          const fields = r.fields.filter((f) => !RETIRED.includes(f));
+          if (!fields.length) await a.del(s, r.pk);
+          else if (fields.length !== r.fields.length) await a.put(s, { ...r, fields });
+        }
       }
     }
-    for (const p of await a.all('pending')) {
-      if (p.table === 'Prompts') { await a.del('pending', p.pk); continue; }
-      const fields = p.fields.filter((f) => !RETIRED.includes(f));
-      if (!fields.length) await a.del('pending', p.pk);
-      else if (fields.length !== p.fields.length) await a.put('pending', { ...p, fields });
-    }
-    for (const p of await a.all('prompts')) await a.del('prompts', p.id);
-    for (const c of await a.all('context')) {
-      if (!(c.rows || []).some((r) => r.source === 'location')) continue;
-      await a.put('context', { ...c, rows: c.rows.filter((r) => r.source !== 'location') });
+    for (const n of await a.all('notes')) {
+      if (!RETIRED.some((f) => f in n) && n.privacy !== 'sealed') continue;
+      const c = { ...n };
+      RETIRED.forEach((f) => delete c[f]);
+      if (c.privacy === 'sealed') c.privacy = 'family';
+      await a.put('notes', c);
     }
   });
-  localStorage.setItem('purged-v3', '1'); for (const k of Object.keys(localStorage)) if (k.startsWith('draft-min-')) localStorage.removeItem(k);
+  for (const k of Object.keys(localStorage)) if (/^(draft-min-|timer-|purged-v)/.test(k)) localStorage.removeItem(k);
+  for (const k of Object.keys(sessionStorage)) if (k.startsWith('timer-')) sessionStorage.removeItem(k);
+  localStorage.setItem('purged-v4', '1');
 }

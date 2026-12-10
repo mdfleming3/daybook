@@ -5,15 +5,15 @@
  * preflight, which Apps Script cannot answer):
  *
  *   { token, device, app_version, action: "sync", cursor: 123,
- *     changes: [ { table: "Entries", key: "2026-12-08",
+ *     changes: [ { table: "FieldNotes", key: "<uuid>",
  *                  fields: { day: "...", ... },
  *                  base:   { day: "<the value this device last saw from the server>" } } ] }
  *
  * The reply:
  *
  *   { ok: true, applied: [ {table, key, rev, conflict} ], errors: [...],
- *     records: { Entries: [...], FieldNotes: [...], Profile: [...], Conflicts: [...] },
- *     context: { "2026-12-08": [ rows ] }, cursor: 130, more: false, server_time }
+ *     records: { FieldNotes: [...], Profile: [...], Conflicts: [...] },
+ *     cursor: 130, more: false, server_time }
  *
  * Conflict rule for free text: if the server's current value differs from the
  * `base` the device started from AND from the device's new value, both are
@@ -24,13 +24,12 @@
 var PULL_PAGE = 400;
 
 var KEY_PATTERNS = {
-  Entries: /^\d{4}-\d{2}-\d{2}$/,
   FieldNotes: /^[0-9a-fA-F-]{36}$/,
   Profile: /^[a-z0-9_]{1,64}$/,
   Conflicts: /^[0-9a-fA-F-]{36}$/
 };
 
-var CREATABLE = { Entries: true, FieldNotes: true, Profile: true };
+var CREATABLE = { FieldNotes: true, Profile: true };
 
 function doGet() {
   // Health check only. Returns no journal data.
@@ -50,11 +49,6 @@ function doPost(e) {
     var action = body.action || 'sync';
     if (action === 'ping') return json_({ ok: true, rev: currentRev_(), server_time: nowIso_() });
 
-    var pulled = null;
-    if (action === 'pull_context') {
-      if (!KEY_PATTERNS.Entries.test(String(body.date || ''))) return json_({ ok: false, error: 'bad_date' });
-      pulled = pullDay(String(body.date));
-    }
 
     var out = withLock_(function () {
       var res = applyChanges_(body.changes || [], String(body.device || ''), String(body.app_version || ''));
@@ -66,11 +60,10 @@ function doPost(e) {
       }
       return {
         ok: true, applied: res.applied, errors: res.errors,
-        records: page.records, context: page.context,
+        records: page.records,
         cursor: page.cursor, more: page.more, server_time: nowIso_()
       };
     });
-    if (pulled) out.pulled = pulled;
     return json_(out);
   } catch (err) {
     return json_({ ok: false, error: 'server', message: String(err && err.message || err) });
@@ -150,14 +143,6 @@ function applyOne_(t, conflictsT, key, fields, base, device, appVersion) {
   });
 
   if (conflict) rec.has_conflict = true;
-  if (t.name === 'Entries') {
-    rec.word_count = def.text.reduce(function (n, f) { return n + countWords_(rec[f]); }, 0);
-    if (!rec.created_at) rec.created_at = now;
-    if (!rec.updated_at) rec.updated_at = now;
-    if (!rec.privacy) rec.privacy = 'public';
-    if (appVersion) rec.app_version = appVersion;
-    if (device) rec.device = device;
-  }
   if (t.name === 'FieldNotes') {
     if (!rec.created_at) rec.created_at = now;
     if (!rec.privacy) rec.privacy = 'public';
@@ -199,8 +184,6 @@ function cleanValue_(v) {
 
 /**
  * Everything that changed after `cursor`, oldest first, at most `limit` items.
- * Context arrives as whole days: when any source for a date is re-pulled,
- * the app gets that date's complete Context list and replaces its copy.
  */
 function collectSince_(cursor, limit) {
   var items = [];
@@ -212,32 +195,15 @@ function collectSince_(cursor, limit) {
       if (rev > cursor) items.push({ rev: rev, table: name, obj: rowToObj_(t, r) });
     });
   });
-  var log = openTable_('SyncLog');
-  log.rows.forEach(function (r) {
-    var o = rowToObj_(log, r);
-    var rev = Number(o.rev) || 0;
-    if (o.kind === 'context' && rev > cursor) items.push({ rev: rev, contextDate: String(o.detail).slice(0, 10) });
-  });
   items.sort(function (a, b) { return a.rev - b.rev; });
 
   var more = items.length > limit;
   var page = items.slice(0, limit);
-  var records = {}, dates = {};
+  var records = {};
   page.forEach(function (it) {
-    if (it.contextDate) { dates[it.contextDate] = true; return; }
     (records[it.table] = records[it.table] || []).push(it.obj);
   });
-  var context = {};
-  var dateList = Object.keys(dates);
-  if (dateList.length) {
-    dateList.forEach(function (d) { context[d] = []; });
-    var ctx = openTable_('Context');
-    ctx.rows.forEach(function (r) {
-      var o = rowToObj_(ctx, r);
-      if (context[o.date]) context[o.date].push(o);
-    });
-  }
   var cursorOut = page.length ? page[page.length - 1].rev : Math.max(cursor, 0);
   if (!more) cursorOut = Math.max(cursorOut, currentRev_());
-  return { records: records, context: context, cursor: cursorOut, more: more };
+  return { records: records, cursor: cursorOut, more: more };
 }

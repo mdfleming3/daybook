@@ -55,7 +55,7 @@ function onSynced() {
   refreshStatus();
   const screen = document.body.dataset.screen;
   const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
-  if (typing || screen === 'close' || screen === 'note' || screen === 'settings') return;
+  if (typing || screen === 'note' || screen === 'settings') return;
   route();
 }
 
@@ -71,22 +71,26 @@ async function requestPersistence() {
   } catch { /* not supported */ }
 }
 
+const CLOUD = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 9.5a4.75 4.75 0 0 1-.25 9.5z"/></svg>';
+
+/** Sync status as a colored cloud: green synced, gray syncing, amber waiting (with count), red offline or error. */
 export async function refreshStatus() {
   const n = await store.pendingCount();
   const el = document.getElementById('status');
   if (!el) return;
   const st = sync.status();
-  const offline = !navigator.onLine;
-  let text, cls = '';
-  if (st.syncing) text = 'Syncing…';
-  else if (!sync.configured()) { text = n ? `${n} unsynced` : 'Not connected'; cls = n ? 'warn' : ''; }
-  else if (n) { text = `${n} unsynced`; cls = 'warn'; }
-  else text = 'All synced';
-  if (offline) text += ' · offline';
-  else if (st.lastError && !st.syncing && sync.configured()) { text += ' · ⚠'; cls = 'warn'; }
-  el.textContent = text;
-  el.className = 'pill' + (cls ? ' ' + cls : '');
-  el.title = st.lastError || (n ? 'Saved on this device, waiting to reach your sheet. Tap to sync now.' : 'Everything on this device is in your sheet. Tap to sync now.');
+  let state, label;
+  if (!navigator.onLine) { state = 'bad'; label = 'Offline' + (n ? `, ${n} waiting` : ''); }
+  else if (st.syncing) { state = 'busy'; label = 'Syncing'; }
+  else if (!sync.configured()) { state = 'bad'; label = 'Not connected. Tap to set up.'; }
+  else if (st.lastError) { state = 'bad'; label = st.lastError; }
+  else if (n) { state = 'wait'; label = `${n} waiting to sync. Tap to sync now.`; }
+  else { state = 'ok'; label = 'All synced. Tap to sync now.'; }
+  if (!el.firstElementChild) el.innerHTML = CLOUD + '<span class="count"></span>';
+  el.lastElementChild.textContent = n && state !== 'busy' ? (n > 99 ? '99+' : String(n)) : '';
+  el.className = 'cloud ' + state;
+  el.title = label;
+  el.setAttribute('aria-label', label);
 }
 
 function toast(msg) {
@@ -114,7 +118,6 @@ async function route() {
   try {
     if (!name) await renderHome(view);
     else if (name === 'note') await renderNote(view, a, b);
-    else if (name === 'close') await renderClose(view, a || store.today(), Number(b) || 0);
     else if (name === 'days') await renderDays(view);
     else if (name === 'day') await renderDay(view, a);
     else if (name === 'settings') await renderSettings(view);
@@ -136,7 +139,7 @@ function setTab(name) {
 
 async function renderHome(view) {
   const date = store.today();
-  const [entry, notes, conflicts] = await Promise.all([store.getEntry(date), store.notesFor(date), store.openConflicts()]);
+  const [notes, conflicts] = await Promise.all([store.notesFor(date), store.openConflicts()]);
   if (conflicts.length) {
     add(view, h('a', { class: 'banner', href: '#/merge' },
       `${conflicts.length} piece${conflicts.length === 1 ? '' : 's'} of text ${conflicts.length === 1 ? 'was' : 'were'} changed on two devices. Both versions are kept. Tap to merge.`));
@@ -173,10 +176,6 @@ async function renderHome(view) {
   ta.addEventListener('input', () => localStorage.setItem(draftKey, ta.value));
   save.addEventListener('click', () => localStorage.removeItem(draftKey));
 
-  const words = store.entryWords(entry);
-  let closeText = 'Not started · about 5 minutes';
-  if (entry && entry.day) closeText = `Written · ${words} words`;
-  else if (words) closeText = `In progress · ${words} words`;
 
   const list = h('ul', { class: 'notes' });
   renderNotesList(list, notes);
@@ -185,10 +184,6 @@ async function renderHome(view) {
   add(view, 
     h('h1', {}, longDate(date)),
     h('section', { class: 'card composer' }, ta, h('div', { class: 'row' }, status, h('span', { class: 'grow' }), save)),
-    h('section', { class: 'card' },
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h2', {}, 'Close the day'), h('p', { class: 'muted small' }, closeText))),
-      h('div', { class: 'row gap' },
-        h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, entry && words ? 'Continue' : 'Close the day'))),
     notesHead,
     list,
     installHint());
@@ -199,7 +194,7 @@ function renderNotesList(ul, notes) {
     h('li', {}, h('a', { href: `#/note/${n.id}` },
       h('span', { class: 'time' }, clock(n.timestamp)),
       h('span', { class: 'text' }, n.text))))
-    : [h('li', { class: 'muted empty' }, 'Nothing yet. Notes you take during the day are added to the entry automatically.')]));
+    : [h('li', { class: 'muted empty' }, 'No notes yet.')]));
 }
 
 function installHint() {
@@ -258,177 +253,20 @@ function privacySelect(value) {
       h('option', { value: v, selected: v === value }, label)));
 }
 
-// ------------------------------------------------------------------ close the day
-
-const NUDGES = [
-  'Be specific: names, numbers, prices, exact words.',
-  'Write how it felt, not the news itself.',
-  'Explain what a future reader wouldn’t know.',
-];
-
-const STEPS = [
-  { kind: 'context', title: 'Context' },
-  { kind: 'text', field: 'day', title: 'The day', hint: '3–6 sentences on what happened, in order. This is the only required part.', placeholder: 'Where did the day start? What happened next?' },
-  { kind: 'text', field: 'inner', title: 'Inner life', hint: 'What you felt, thought or decided, and why. One opinion or belief you hold today.', placeholder: 'I felt… I decided… I believe…' },
-  { kind: 'review', title: 'File it' },
-];
-
-function timerEl(date) {
-  const key = 'timer-' + date;
-  let start = Number(sessionStorage.getItem(key));
-  if (!start) { start = Date.now(); sessionStorage.setItem(key, String(start)); }
-  const el = h('span', { class: 'timer', title: 'Time spent this session' });
-  const tick = () => {
-    const s = Math.floor((Date.now() - start) / 1000);
-    el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
-  tick();
-  const id = setInterval(tick, 1000);
-  return { el, stop: () => clearInterval(id) };
-}
-
-async function renderClose(view, date, stepIndex) {
-  stepIndex = Math.max(0, Math.min(STEPS.length - 1, stepIndex));
-  const step = STEPS[stepIndex];
-  let entry = (await store.getEntry(date)) || null;
-  const timer = timerEl(date);
-
-  const saved = h('span', { class: 'muted small saved' });
-  const saveField = debounce(async (field, value) => {
-    entry = await store.saveEntry(date, { [field]: value });
-    saved.textContent = 'Saved on this device';
-    refreshStatus();
-  }, 400);
-
-  const top = h('div', { class: 'flow-top' },
-    h('a', { href: '#/', class: 'muted small' }, '✕ Close'),
-    h('span', { class: 'small' }, shortDate(date)),
-    timer.el);
-
-  const dots = h('div', { class: 'dots' }, ...STEPS.map((s, i) =>
-    h('a', { href: `#/close/${date}/${i}`, class: 'dot' + (i === stepIndex ? ' on' : ''), title: s.title }, String(i + 1))));
-
-  const body = h('div', { class: 'flow-body' });
-  let pendingText = null; // { field, ta }
-
-  if (step.kind === 'context') {
-    body.append(h('h1', {}, 'A · Context'), h('p', { class: 'muted' }, 'Filled in automatically from your tasks, calendar and sent mail.'));
-    body.append(await contextBlock(date));
-  } else if (step.kind === 'text') {
-    const ta = autosize(h('textarea', { rows: 6, value: entry ? entry[step.field] : '', placeholder: step.placeholder }));
-    ta.addEventListener('input', () => { saved.textContent = ''; saveField(step.field, ta.value); });
-    pendingText = { field: step.field, ta };
-    body.append(
-      h('h1', {}, step.title),
-      h('p', { class: 'hint-line' }, step.hint),
-      ta,
-      h('p', { class: 'nudge' }, NUDGES[stepIndex % NUDGES.length]));
-    if (step.field === 'day') body.append(await notesDetails(date));
-  } else {
-    body.append(...(await reviewBlock(date, entry)));
-  }
-
-  const back = stepIndex > 0 ? h('a', { class: 'button', href: `#/close/${date}/${stepIndex - 1}` }, 'Back') : h('span');
-  const next = stepIndex < STEPS.length - 1
-    ? h('a', { class: 'button primary', href: `#/close/${date}/${stepIndex + 1}` }, 'Next')
-    : h('span');
-  const bottom = h('div', { class: 'flow-bottom' }, back, saved, next);
-
-  add(view, top, dots, body, bottom);
-
-  const flush = () => { if (pendingText) saveField.flush(pendingText.field, pendingText.ta.value); };
-  flushers.add(flush);
-  cleanup = async () => { timer.stop(); await flush(); }; // saveEntry ignores unchanged text
-}
-
-
-async function contextBlock(date) {
-  const ctx = await store.getContext(date);
-  const notes = await store.notesFor(date);
-  const wrap = h('div', {});
-  if (sync.configured()) {
-    const fetchBtn = h('button', { type: 'button', class: 'chip', onclick: async () => {
-      if (!navigator.onLine) { toast('Offline. Context will attach on sync.'); return; }
-      fetchBtn.disabled = true; fetchBtn.textContent = 'Fetching…';
-      try { await sync.pullContextNow(date); route(); } catch (err) { toast(err.message); fetchBtn.disabled = false; fetchBtn.textContent = 'Fetch context now'; }
-    } }, 'Fetch context now');
-    wrap.append(h('div', { class: 'row' }, fetchBtn));
-  }
-  if (!ctx || !ctx.rows || !ctx.rows.length) {
-    wrap.append(h('p', { class: 'card muted' }, 'Context will attach on sync.'));
-  } else {
-    const labels = { tasks: 'Tasks done', calendar: 'Calendar', gmail: 'Mail sent', granola: 'Meetings' };
-    for (const src of ['calendar', 'tasks', 'gmail', 'granola']) {
-      const rows = ctx.rows.filter((r) => r.source === src);
-      if (!rows.length) continue;
-      wrap.append(h('h2', { class: 'section-head' }, labels[src]),
-        h('ul', { class: 'ctx' }, ...rows.map((r) => h('li', {},
-          h('span', { class: 'time' }, r.time === 'all day' ? 'all day' : clock(r.time)),
-          h('span', {}, h('strong', {}, r.title), r.detail ? h('span', { class: 'muted small block' }, r.detail) : null)))));
-    }
-  }
-  wrap.append(h('p', { class: 'muted small' }, `${notes.length} field note${notes.length === 1 ? '' : 's'} will be added to this day.`));
-  return wrap;
-}
-
-async function notesDetails(date) {
-  const notes = await store.notesFor(date);
-  if (!notes.length) return h('span');
-  return h('details', { class: 'notes-peek' },
-    h('summary', {}, `Your ${notes.length} field note${notes.length === 1 ? '' : 's'} from this day`),
-    h('ul', { class: 'notes' }, ...notes.map((n) => h('li', {}, h('span', { class: 'time' }, clock(n.timestamp)), h('span', { class: 'text' }, n.text)))));
-}
-
-async function reviewBlock(date, entry) {
-  entry = entry || (await store.getEntry(date)) || {};
-  const out = [h('h1', {}, 'File this day')];
-  const rows = STEPS.filter((s) => s.field).map((s) => {
-    const words = (entry[s.field] || '').trim() ? entry[s.field].trim().split(/\s+/).length : 0;
-    return h('li', {}, h('span', { class: words ? 'ok' : 'muted' }, words ? '✓' : '·'), ` ${s.title}`,
-      h('span', { class: 'muted small' }, words ? ` ${words} words` : ''));
-  });
-  out.push(h('ul', { class: 'review' }, ...rows));
-
-  const privacy = privacySelect(entry.privacy || 'public');
-
-  const file = h('button', { class: 'primary wide', type: 'button' }, 'File this day');
-  file.addEventListener('click', async () => {
-    const e = await store.getEntry(date);
-    if (!e || !String(e.day || '').trim()) { toast('Write “The day” first. It’s the only required part.'); go(`#/close/${date}/1`); return; }
-    await store.saveEntry(date, {
-      privacy: privacy.value,
-    });
-    sessionStorage.removeItem('timer-' + date);
-    toast('Filed. It will reach your sheet at the next sync.');
-    go(date === store.today() ? '#/' : `#/day/${date}`);
-  });
-
-  out.push(
-    h('label', { class: 'field' }, 'Who may read this day', privacy),
-    await notesDetails(date),
-    file);
-  return out;
-}
-
 // ------------------------------------------------------------------ days
 
 async function renderDays(view, span = 60) {
   const today = store.today();
   const dates = Array.from({ length: span }, (_, i) => addDays(today, -i));
-  const st = await store.dayStatuses(dates);
+  const counts = await store.noteCounts(dates);
   const jump = h('input', { type: 'date', max: today, 'aria-label': 'Go to date' });
   jump.addEventListener('change', () => { if (jump.value) go(`#/day/${jump.value}`); });
 
   const list = h('ul', { class: 'days' }, ...dates.map((d) => {
-    const s = st[d];
-    const e = s.entry;
-    const badge = !e || !String(e.day || '').trim() ? h('span', { class: 'badge empty' }, s.words ? 'started' : '—')
-      : h('span', { class: 'badge' }, 'written');
+    const n = counts[d] || 0;
     return h('li', {}, h('a', { href: `#/day/${d}` },
       h('span', { class: 'grow' }, d === today ? 'Today' : shortDate(d)),
-      s.notes ? h('span', { class: 'muted small' }, `${s.notes} note${s.notes === 1 ? '' : 's'}`) : null,
-      e && (e.has_conflict === true || e.has_conflict === 'TRUE') ? h('span', { class: 'badge warn' }, 'merge') : null,
-      badge));
+      h('span', { class: n ? 'badge' : 'badge empty' }, n ? `${n} note${n === 1 ? '' : 's'}` : '—')));
   }));
   const more = h('button', { type: 'button', class: 'wide', onclick: () => { view.replaceChildren(); renderDays(view, span + 60); } }, 'Show earlier days');
   add(view, h('h1', {}, 'Days'), h('label', { class: 'field' }, 'Go to a date', jump), list, more);
@@ -436,27 +274,12 @@ async function renderDays(view, span = 60) {
 
 async function renderDay(view, date) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) { go('#/days'); return; }
-  const [e, notes] = await Promise.all([store.getEntry(date), store.notesFor(date)]);
-  add(view, h('h1', {}, longDate(date)),
-    h('div', { class: 'row gap' },
-      h('a', { class: 'button primary grow', href: `#/close/${date}/0` }, e && e.day ? 'Edit this day' : 'Write this day')));
+  const notes = await store.notesFor(date);
+  add(view, h('h1', {}, longDate(date)));
 
-  if (e) {
-    const meta = [`${store.entryWords(e)} words`, e.privacy === 'family' ? 'Family only' : 'Historians'];
-    add(view, h('p', { class: 'muted small' }, meta.join(' · ')));
-    for (const s of STEPS.filter((x) => x.field)) {
-      if (!String(e[s.field] || '').trim()) continue;
-      add(view, h('h2', { class: 'section-head' }, s.title),
-        h('p', { class: 'prose' }, e[s.field]));
-    }
-  } else {
-    add(view, h('p', { class: 'muted' }, 'No entry for this day yet.'));
-  }
-  add(view, h('h2', { class: 'section-head' }, 'Field notes'));
   const ul = h('ul', { class: 'notes' });
   renderNotesList(ul, notes);
   add(view, ul, h('a', { class: 'button', href: `#/note/new/${date}` }, '+ Add a note to this day'));
-  add(view, h('h2', { class: 'section-head' }, 'Context'), await contextBlock(date));
 }
 
 // ------------------------------------------------------------------ settings
@@ -475,9 +298,7 @@ async function renderMerge(view) {
     'Keep one, or edit the combined text, then save. The version you don’t keep stays on record in the sheet’s Conflicts tab.'));
 
   const c = list[0];
-  const label = c.table === 'Entries'
-    ? `${shortDate(c.record_key)} · ${(STEPS.find((s) => s.field === c.field) || { title: c.field }).title}`
-    : c.table === 'FieldNotes' ? 'Field note' : `Profile · ${c.record_key}`;
+  const label = c.table === 'FieldNotes' ? 'Field note' : `Profile · ${c.record_key}`;
   const merged = autosize(h('textarea', { rows: 8, value: `${c.version_a}\n\n${c.version_b}` }));
   const resolve = async (text) => {
     await store.resolveConflict(c, text);

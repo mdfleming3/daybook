@@ -40,11 +40,6 @@ p { margin: 0.4rem 0; }
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
   padding: 0.6rem 1rem; background: var(--bg);
 }
-.pill {
-  font: 500 0.78rem var(--sans); padding: 0.3rem 0.75rem; border-radius: 999px;
-  border: none; background: var(--surface); color: var(--muted); cursor: pointer;
-}
-.pill.warn { color: var(--warn); }
 
 main { max-width: 720px; margin: 0 auto; padding: 0.25rem 1rem 2rem; }
 
@@ -55,8 +50,6 @@ main { max-width: 720px; margin: 0 auto; padding: 0.25rem 1rem 2rem; }
 }
 .tabs a { flex: 0 1 8rem; text-align: center; padding: 0.5rem 0; color: var(--muted); font-size: 0.9rem; border-radius: 999px; }
 .tabs a.on { color: var(--text); background: var(--surface); font-weight: 600; }
-body[data-screen="close"] .tabs { display: none; }
-body[data-screen="close"] { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 
 .card { background: var(--surface); border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; }
 .row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
@@ -111,29 +104,12 @@ ul.notes li.empty { border: none; font-size: 0.9rem; }
 ul.ctx li { display: flex; gap: 0.85rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 ul.days li a { display: flex; gap: 0.75rem; align-items: center; padding: 0.7rem 0.75rem; border-radius: 12px; color: var(--text); }
 ul.days li a:hover { background: var(--surface); }
-ul.review li { padding: 0.35rem 0; }
 .ok { color: var(--ok); }
 
 .badge { font-size: 0.72rem; padding: 0.12rem 0.55rem; border-radius: 999px; background: var(--surface); color: var(--ok); }
 .badge.empty { color: var(--muted); }
 .badge.warn { color: var(--warn); }
 
-/* Close-the-day flow */
-.flow-top { display: flex; justify-content: space-between; align-items: center; padding: 0.3rem 0; }
-.timer { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.85rem; }
-.dots { display: flex; gap: 0.35rem; justify-content: center; margin: 0.5rem 0 0.9rem; }
-.dot {
-  width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center;
-  font-size: 0.78rem; color: var(--muted); background: var(--surface);
-}
-.dot.on { color: var(--primary-ink); background: var(--primary); }
-.hint-line { color: var(--muted); }
-.nudge { color: var(--muted); font-size: 0.82rem; }
-.flow-bottom {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
-  gap: 0.6rem; padding: 0.6rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line);
-}
-.flow-bottom .button { min-width: 6rem; }
 details.notes-peek { margin-top: 1rem; color: var(--muted); }
 details.notes-peek summary { cursor: pointer; font-size: 0.9rem; }
 .prose { white-space: pre-wrap; }
@@ -149,3 +125,19 @@ details.notes-peek summary { cursor: pointer; font-size: 0.9rem; }
   display: block; margin: 0.6rem 0 1rem; padding: 0.8rem 1rem; border-radius: var(--radius);
   background: var(--surface); color: var(--text); font-size: 0.92rem; box-shadow: inset 3px 0 0 var(--warn);
 }
+
+/* Sync status cloud */
+button.cloud {
+  position: relative; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0;
+  border: none; border-radius: 50%; background: transparent; color: var(--muted);
+}
+button.cloud.ok { color: var(--ok); }
+button.cloud.wait { color: var(--warn); }
+button.cloud.bad { color: var(--danger); }
+button.cloud.busy svg { animation: pulse 1s ease-in-out infinite; }
+button.cloud .count {
+  position: absolute; right: 0; bottom: 0.15rem; min-width: 1rem; padding: 0 0.2rem; border-radius: 999px;
+  background: var(--warn); color: #fff; font: 600 0.62rem/1rem var(--sans); text-align: center;
+}
+button.cloud .count:empty { display: none; }
+@keyframes pulse { 50% { opacity: 0.35; } }

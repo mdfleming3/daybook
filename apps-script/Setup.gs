@@ -6,14 +6,10 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Daybook')
     .addItem('Set up / repair tabs', 'setupDaybook')
     .addSeparator()
-    .addItem('Pull context for today', 'menuPullToday')
-    .addItem('Pull context for a date…', 'menuPullDate')
-    .addItem('Test: pull a date twice (no duplicates)', 'menuTestIdempotency')
     .addItem('Test: sync and conflict handling', 'testSyncAndConflict')
     .addSeparator()
     .addItem('Show app connection (URL + token)', 'showConnectionInfo')
     .addItem('Rotate token (lost device)', 'rotateToken')
-    .addItem('Reinstall nightly trigger', 'installTriggers')
     .addItem('Remove retired data (one time)', 'removeRetiredData')
     .addToUi();
 }
@@ -46,7 +42,7 @@ function setupDaybook() {
   var blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
 
-  installTriggers();
+  removeTriggers_();
   logSync_('setup', 'schema ' + SCHEMA_VERSION);
   notify_('Daybook is set up.\n\nNext: Deploy > New deployment > Web app ' +
     '(Execute as: Me, Who has access: Anyone). Then use Daybook > Show app connection.');
@@ -73,14 +69,11 @@ function newToken_() {
   return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
 }
 
-function installTriggers() {
+/** The nightly context pull is retired; removes its trigger if present. */
+function removeTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (tr) {
     if (tr.getHandlerFunction() === 'nightlyPull') ScriptApp.deleteTrigger(tr);
   });
-  ScriptApp.newTrigger('nightlyPull').timeBased()
-    .atHour(Number(getSetting_(PROP.PULL_HOUR, DEFAULTS.PULL_HOUR)))
-    .nearMinute(Number(getSetting_(PROP.PULL_MINUTE, DEFAULTS.PULL_MINUTE)))
-    .everyDays(1).inTimezone(tz_()).create();
 }
 
 function showConnectionInfo() {
@@ -108,32 +101,9 @@ function rotateToken() {
   showConnectionInfo();
 }
 
-function menuPullToday() {
-  var h = Number(getSetting_(PROP.DAY_START_HOUR, DEFAULTS.DAY_START_HOUR));
-  var date = Utilities.formatDate(new Date(Date.now() - h * 3600000), tz_(), 'yyyy-MM-dd');
-  notify_(formatPull_(pullDay(date)));
-}
 
-function menuPullDate() {
-  var date = askDate_('Pull context for which date?');
-  if (date) notify_(formatPull_(pullDay(date)));
-}
 
-function askDate_(title) {
-  var ui = SpreadsheetApp.getUi();
-  var r = ui.prompt(title, 'YYYY-MM-DD', ui.ButtonSet.OK_CANCEL);
-  if (r.getSelectedButton() !== ui.Button.OK) return null;
-  var d = r.getResponseText().trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { ui.alert('Please use the form YYYY-MM-DD.'); return null; }
-  return d;
-}
 
-function formatPull_(res) {
-  var lines = ['Context for ' + res.date + ':'];
-  Object.keys(res.written).forEach(function (k) { lines.push('  ' + k + ': ' + res.written[k] + ' rows'); });
-  Object.keys(res.errors).forEach(function (k) { lines.push('  ' + k + ' FAILED: ' + res.errors[k]); });
-  return lines.join('\n');
-}
 
 function esc_(s) {
   return String(s).replace(/[&<>"']/g, function (c) {
@@ -148,40 +118,22 @@ function notify_(msg) {
 }
 
 /**
- * One-time cleanup (schemas 2 and 3): deletes the retired columns, the Prompts tab
- * and location context rows. Safe to run again; it skips what is already gone.
+ * One-time cleanup (schema 4): deletes the Entries and Context tabs, their
+ * conflicts and the nightly pull trigger. Safe to run again.
  */
 function removeRetiredData() {
-  var ss = ss_();
-  var retired = {
-    Entries: ['material', 'prompt_id', 'prompt_text', 'prompt_answer', 'seal_until', 'mentions_living_others',
-      'senses', 'people', 'entry_type'],
-    FieldNotes: ['lat', 'lng', 'accuracy_m', 'place_name', 'seal_until', 'mentions_living_others']
-  };
-  var log = [];
+  var ss = ss_(), log = [];
   withLock_(function () {
-    Object.keys(retired).forEach(function (name) {
+    ['Entries', 'Context', 'Prompts'].forEach(function (name) {
       var sh = ss.getSheetByName(name);
-      if (!sh || !sh.getLastColumn()) return;
-      var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-      for (var c = header.length - 1; c >= 0; c--) {
-        if (retired[name].indexOf(header[c]) !== -1) { sh.deleteColumn(c + 1); log.push(name + '.' + header[c]); }
-      }
+      if (sh) { ss.deleteSheet(sh); log.push(name + ' tab'); }
     });
-    var prompts = ss.getSheetByName('Prompts');
-    if (prompts) { ss.deleteSheet(prompts); log.push('Prompts tab'); }
-    var ctx = openTable_('Context');
-    var n = deleteWhere_(ctx, function (o) { return o.source === 'location'; });
-    if (n) log.push(n + ' location rows');
-    ['Entries', 'FieldNotes'].forEach(function (name) {
-      var t = openTable_(name), col = t.col.privacy;
-      if (col === undefined) return;
-      t.rows.forEach(function (r, i) {
-        if (String(r[col]) === 'sealed') { t.sheet.getRange(i + 2, col + 1).setValue("'family"); log.push(name + ' row ' + (i + 2) + ' unsealed'); }
-      });
-    });
+    var n = deleteWhere_(openTable_('Conflicts'), function (o) { return o.table === 'Entries'; });
+    if (n) log.push(n + ' entry conflicts');
+    var s = deleteWhere_(openTable_('SyncLog'), function (o) { return o.kind === 'context' || o.kind === 'pull_error'; });
+    if (s) log.push(s + ' context log rows');
   });
-  setupDaybook(); // rewrites the Meta dictionary for schema 2
+  setupDaybook(); // removes the trigger and rewrites the Meta dictionary
   logSync_('cleanup', log.join(', ') || 'nothing to remove');
   notify_('Removed: ' + (log.join(', ') || 'nothing (already clean)'));
 }
